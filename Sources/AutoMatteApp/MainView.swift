@@ -235,7 +235,8 @@ struct QueueStrip: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(store.items) { item in
+                // The newest on the left, where the strip starts: the last picture cut out is the first one seen.
+                ForEach(store.items.reversed()) { item in
                     Button { store.selection = item.id } label: {
                         ZStack(alignment: .bottomTrailing) {
                             Group {
