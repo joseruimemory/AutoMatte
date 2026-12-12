@@ -35,6 +35,11 @@ struct MainView: View {
         }
         .toolbar {
             ToolbarItem(placement: .automatic) {
+                Toggle(isOn: $store.rayGun) { Label("Ray gun", systemImage: "scope") }
+                    .help("Ray gun: click a piece of background that stayed to take it away; Option-click brings back what went by mistake. ⌘Z undoes.")
+                    .disabled(!(store.selected?.isDone ?? false))
+            }
+            ToolbarItem(placement: .automatic) {
                 Toggle(isOn: $onPage) { Label("Page colour", systemImage: "square.fill") }
                     .help("Show the result on the page colour instead of the checkerboard")
                     .disabled(store.selected == nil)
@@ -71,7 +76,7 @@ struct DropHint: View {
                 .scaleEffect(targeted ? 1.12 : 1)
             Text("Drop images here")
                 .font(.title2.weight(.semibold))
-            Text("The background goes, and every object comes out with the same visual weight.")
+            Text("The background goes, and the image is cut to the object.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -92,6 +97,7 @@ struct DropHint: View {
 /// One picture: the photo, the sweep that takes the background away, and the result you drag out.
 struct ItemView: View {
     @EnvironmentObject var store: Store
+    @Environment(\.undoManager) private var undoManager
     let item: Item
     let onPage: Bool
     let page: Color
@@ -106,6 +112,7 @@ struct ItemView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator))
                 if case .working = item.state { ProgressView().controlSize(.large) }
+                if item.busy { ProgressView().controlSize(.large) }
             }
             .aspectRatio(1, contentMode: .fit)
             .padding(.horizontal, 16)
@@ -139,6 +146,24 @@ struct ItemView: View {
                         Rectangle().frame(width: showBefore ? g.size.width : g.size.width * (1 - sweep))
                     }
                     .allowsHitTesting(false)
+                }
+                if store.rayGun, item.isDone, let result = item.result {
+                    // The ray gun: the click lands on the pixel under it, in the image's own pixels.
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture(coordinateSpace: .local) { p in
+                            let w = result.size.width, h = result.size.height
+                            guard w > 0, h > 0 else { return }
+                            let f = min(g.size.width / w, g.size.height / h)
+                            let x = Int(((p.x - (g.size.width - w * f) / 2) / f).rounded(.down))
+                            let y = Int(((p.y - (g.size.height - h * f) / 2) / f).rounded(.down))
+                            store.shoot(item.id, x: x, y: y, restore: NSEvent.modifierFlags.contains(.option),
+                                        undoManager: undoManager)
+                        }
+                        .onContinuousHover { phase in
+                            if case .active = phase { NSCursor.crosshair.set() } else { NSCursor.arrow.set() }
+                        }
+                        .onDisappear { NSCursor.arrow.set() }
                 }
                 if sweep > 0 && sweep < 1 {
                     // The edge of the sweep: a thin bright blade.
@@ -182,6 +207,8 @@ struct ItemView: View {
                         // and the file name beside it follows each key.
                         TextField("SKU", text: Binding(get: { item.sku }, set: { store.setSku($0, for: item.id) }))
                             .textFieldStyle(.roundedBorder)
+                            // A ray gun shot writes the outputs under the names they had when it started.
+                            .disabled(item.busy)
                             .frame(width: 110)
                             .onSubmit { store.save(item.id) }
                     }

@@ -37,6 +37,8 @@ public struct MatteResult {
     public let sourceAlpha: [Float]
     public let sourceWidth: Int
     public let sourceHeight: Int
+    /// The photo itself, opaque, in the cut-out's geometry: what the ray gun brings back from (trimmed layout only).
+    public let backdrop: RasterImage?
 
     public var needsReview: Bool { !flags.isEmpty }
 }
@@ -132,14 +134,15 @@ public struct Matte {
 
         // 4. Crop to the object's edges, or scale it to the target area and centre it on the square canvas.
         guard let box = Normalizer.boundingBox(alpha, width: w, height: h) else { throw MatteError.nothingFound }
-        let image: RasterImage, scale: Double
+        let image: RasterImage, scale: Double, backdrop: RasterImage?
         switch o.layout {
         case .trimmed:
             (image, scale) = Normalizer.trim(cut: cut, box: box, maxSide: o.canvasSize)
+            backdrop = Normalizer.trim(cut: source, box: box, maxSide: o.canvasSize, opaque: true).image
         case .square:
             let placed = Normalizer.place(cut: cut, box: box, options: o)
             if placed.limited { flags.insert(.scaleLimited) }
-            (image, scale) = (placed.image, placed.scale)
+            (image, scale, backdrop) = (placed.image, placed.scale, nil)
         }
 
         var covered: Double = 0
@@ -147,6 +150,6 @@ public struct Matte {
 
         return MatteResult(image: image, mode: uniform ? .uniform : .subject, background: ring.color,
                            area: covered / Double(image.count), scale: scale, flags: flags,
-                           sourceAlpha: alpha, sourceWidth: w, sourceHeight: h)
+                           sourceAlpha: alpha, sourceWidth: w, sourceHeight: h, backdrop: backdrop)
     }
 }

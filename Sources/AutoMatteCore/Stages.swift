@@ -255,14 +255,15 @@ enum Normalizer {
     }
 
     /// Crops to the box and keeps the photo's own pixels: never enlarged (that adds no detail), only made smaller
-    /// when the longest side passes `maxSide`.
-    static func trim(cut: RasterImage, box: Box, maxSide: Int) -> (image: RasterImage, scale: Double) {
+    /// when the longest side passes `maxSide`. `opaque` sets every alpha to 1 (the photo itself, for the ray gun).
+    static func trim(cut: RasterImage, box: Box, maxSide: Int, opaque: Bool = false) -> (image: RasterImage, scale: Double) {
         let row = box.width * 4
         var crop = [Float](repeating: 0, count: box.height * row)
         for y in box.y0...box.y1 {
             let from = (y * cut.width + box.x0) * 4, to = (y - box.y0) * row
             crop[to..<(to + row)] = cut.pixels[from..<(from + row)]
         }
+        if opaque { for i in stride(from: 3, to: crop.count, by: 4) { crop[i] = 1 } }
         let cropped = RasterImage(width: box.width, height: box.height, pixels: crop)
         let longest = max(box.width, box.height)
         guard longest > maxSide else { return (cropped, 1) }

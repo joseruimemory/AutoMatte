@@ -3,7 +3,7 @@
 "Page colour" = "Cor da página";
 "Show the result on the page colour instead of the checkerboard" = "Mostrar o resultado sobre a cor da página em vez do xadrez";
 "Drop images here" = "Larga aqui as imagens";
-"The background goes, and every object comes out with the same visual weight." = "O fundo sai, e cada objecto fica com o mesmo peso visual.";
+"The background goes, and the image is cut to the object." = "O fundo sai, e a imagem fica recortada pelo objecto.";
 "Drag the result out" = "Arrasta o resultado para fora";
 "%d × %d px, scale %.2f" = "%d × %d px, escala %.2f";
 "Hold to see the original" = "Carrega para ver o original";
@@ -46,3 +46,7 @@
 "Clear" = "Limpar";
 "Save All" = "Gravar todas";
 "Stop" = "Parar";
+"Ray gun" = "Pistola de raios";
+"Ray gun: click a piece of background that stayed to take it away; Option-click brings back what went by mistake. ⌘Z undoes." = "Pistola de raios: um clique num bocado de fundo que ficou tira-o; com Option, o clique devolve o que saiu por engano. ⌘Z desfaz.";
+"Ray Gun" = "Tiro da pistola";
+"Bring Back" = "Devolver";

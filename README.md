@@ -33,6 +33,10 @@ telemetry, no downloaded models.
   if you want, saved automatically. Otherwise a SKU field lets you type one before saving; leave it empty to keep the
   base name (`81Hf37YX6ML._SL1500_.jpg.avif` → `81Hf37YX6ML.png`). An image marked Check is never saved
   automatically; **Save All** (⇧⌘S) saves every finished image, once you have looked at them.
+- **Ray gun** (the scope button in the toolbar): click a piece of background the cut left behind, and it goes, with
+  a soft edge, as in the automatic cut; Option-click brings back a piece that went by mistake (the white top of a box).
+  The image is cut to the object again, the outputs are written again (and saved again if they had been saved), and
+  ⌘Z undoes each shot.
 - Folders can be dropped too: the images inside them join the queue. **Stop** (⌘.) drops the images still waiting.
 - A badge says **Ready** or **Check**. Check means one of these happened:
   - on the square canvas, the object is too wide or too tall to reach the target area inside the minimum margin, so it

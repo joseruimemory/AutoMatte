@@ -3,7 +3,7 @@
 "Page colour" = "Page colour";
 "Show the result on the page colour instead of the checkerboard" = "Show the result on the page colour instead of the checkerboard";
 "Drop images here" = "Drop images here";
-"The background goes, and every object comes out with the same visual weight." = "The background goes, and every object comes out with the same visual weight.";
+"The background goes, and the image is cut to the object." = "The background goes, and the image is cut to the object.";
 "Drag the result out" = "Drag the result out";
 "%d × %d px, scale %.2f" = "%d × %d px, scale %.2f";
 "Hold to see the original" = "Hold to see the original";
@@ -46,3 +46,7 @@
 "Clear" = "Clear";
 "Save All" = "Save All";
 "Stop" = "Stop";
+"Ray gun" = "Ray gun";
+"Ray gun: click a piece of background that stayed to take it away; Option-click brings back what went by mistake. ⌘Z undoes." = "Ray gun: click a piece of background that stayed to take it away; Option-click brings back what went by mistake. ⌘Z undoes.";
+"Ray Gun" = "Ray Gun";
+"Bring Back" = "Bring Back";
