@@ -42,14 +42,6 @@ public enum Exporter {
         guard CGImageDestinationFinalize(dest) else { throw RasterError.cannotWrite(url, format.rawValue) }
     }
 
-    /// Encoded bytes, for dragging out of the app without touching the disk.
-    public static func data(_ image: RasterImage, as format: OutputFormat, flatten: SIMD3<Float> = SIMD3(1, 1, 1)) -> Data? {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + format.fileExtension)
-        defer { try? FileManager.default.removeItem(at: url) }
-        guard (try? write(image, as: format, to: url, flatten: flatten)) != nil else { return nil }
-        return try? Data(contentsOf: url)
-    }
-
     static func flattened(_ image: RasterImage, onto c: SIMD3<Float>) -> CGImage? {
         var px = image.pixels
         for i in 0..<image.count {

@@ -9,7 +9,8 @@ usage: automatte <image>... [-o <dir>] [--area 0.42] [--size 2048] [--margin 0.0
 Cuts product photos out of their background and scales every object to the same visual weight
 (equal-area normalisation) on a square canvas. Everything runs on this Mac: no network.
 
-Exit status: 0 all fine, 1 an error, 2 at least one image needs a look (see "review").
+Exit status: 0 when every image was written (an image that needs a look is still written, and marked
+"review" in the output and in --json), 1 when an image could not be read or written.
 """
 
 struct Arguments {
@@ -93,7 +94,6 @@ for input in args.inputs {
             try Exporter.write(r.image, as: f, to: out, flatten: args.flatten)
             written.append(out.path)
         }
-        if r.needsReview && status == 0 { status = 2 }
         let flags = r.flags.sorted().map(\.rawValue)
         if args.json {
             report.append(["input": input.path, "outputs": written, "mode": r.mode.rawValue,

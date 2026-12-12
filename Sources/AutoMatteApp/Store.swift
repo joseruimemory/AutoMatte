@@ -101,7 +101,8 @@ final class Store: ObservableObject {
                 items[i].files = files
                 items[i].state = .done
                 // A name without a SKU waits for one to be typed (or for Save, which keeps the base name).
-                if AppSettings.autoSave && items[i].hasSkuInName { save(id) }
+                // And an image marked "Check" waits to be looked at.
+                if AppSettings.autoSave && items[i].hasSkuInName && items[i].flags.isEmpty { save(id) }
             case .failure(let error):
                 items[i].state = .failed("\(error)")
             }
@@ -130,7 +131,8 @@ final class Store: ObservableObject {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             for file in items[i].files {
                 let target = folder.appendingPathComponent(file.lastPathComponent)
-                if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
+                // A file of the same name goes to the Trash, never straight to oblivion.
+                if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.trashItem(at: target, resultingItemURL: nil) }
                 try FileManager.default.copyItem(at: file, to: target)
             }
             items[i].savedTo = folder

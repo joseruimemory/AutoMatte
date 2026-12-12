@@ -25,10 +25,12 @@ telemetry, no downloaded models.
   ImageIO reads.
 - The background is swept away, and the result appears on a checkerboard, or on your page colour with the toolbar
   toggle. Hold the eye button to see the original.
-- Drag the result out to the Finder or to another app, or press **Save** (⌘S) to write it to the output folder.
+- Drag the result out to the Finder or to another app, or press **Save** (⌘S) to write it to the output folder. A file
+  of the same name already there goes to the Trash.
 - If the file name starts with a six-digit SKU (`205065.jpg.avif`), the output is named after it (`205065.jpg`) and,
   if you want, saved automatically. Otherwise a SKU field lets you type one before saving; leave it empty to keep the
-  base name (`81Hf37YX6ML._SL1500_.jpg.avif` → `81Hf37YX6ML.jpg`).
+  base name (`81Hf37YX6ML._SL1500_.jpg.avif` → `81Hf37YX6ML.jpg`). An image marked Check is never saved
+  automatically.
 - A badge says **Ready** or **Check**. Check means one of these happened:
   - the object is too wide or too tall to reach the target area inside the minimum margin, so it was scaled less;
   - the colour cut and the subject detection disagree by more than 25 % of the area;
@@ -61,7 +63,8 @@ automatte *.avif -o out/ --json
 | `--sku` | | name the output after this SKU (single image only) |
 | `--json` | off | machine-readable report |
 
-Exit status: 0 when every image is fine, 2 when at least one needs a look, 1 on an error.
+Exit status: 0 when every image was written, 1 when one could not be read or written. An image that needs a look is
+still written, and marked `review` in the output (and in `--json`), so scripts running under `set -e` carry on.
 
 WebP output is not offered: ImageIO reads WebP but cannot write it, and AutoMatte has no third-party dependencies.
 
