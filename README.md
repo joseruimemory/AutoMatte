@@ -27,10 +27,11 @@ telemetry, no downloaded models.
   toggle. Hold the eye button to see the original.
 - Drag the result out to the Finder or to another app, or press **Save** (⌘S) to write it to the output folder. A file
   of the same name already there goes to the Trash.
-- If the file name starts with a six-digit SKU (`205065.jpg.avif`), the output is named after it (`205065.jpg`) and,
+- If the file name starts with a six-digit SKU (`205065.jpg.avif`), the output is named after it (`205065.png`) and,
   if you want, saved automatically. Otherwise a SKU field lets you type one before saving; leave it empty to keep the
-  base name (`81Hf37YX6ML._SL1500_.jpg.avif` → `81Hf37YX6ML.jpg`). An image marked Check is never saved
-  automatically.
+  base name (`81Hf37YX6ML._SL1500_.jpg.avif` → `81Hf37YX6ML.png`). An image marked Check is never saved
+  automatically; **Save All** (⇧⌘S) saves every finished image, once you have looked at them.
+- Folders can be dropped too: the images inside them join the queue. **Stop** (⌘.) drops the images still waiting.
 - A badge says **Ready** or **Check**. Check means one of these happened:
   - the object is too wide or too tall to reach the target area inside the minimum margin, so it was scaled less;
   - the colour cut and the subject detection disagree by more than 25 % of the area;
@@ -55,7 +56,7 @@ automatte *.avif -o out/ --json
 | `--area` | 0.42 | share of the canvas covered by the object's alpha |
 | `--size` | 2048 | side of the square canvas, in pixels |
 | `--margin` | 0.04 | minimum free margin on each side, as a share of the side |
-| `--format` | jpeg | any of `jpeg`, `png`, `avif`, comma separated |
+| `--format` | png | any of `png`, `jpeg`, `avif`, comma separated |
 | `--flatten` | FFFFFF | background colour for JPEG |
 | `--bg-tolerance` | 8 | ΔE below which a pixel reached from the border is background |
 | `--shadow-tolerance` | 40 | how much darker than the background (L\*) a neutral cast shadow can be |

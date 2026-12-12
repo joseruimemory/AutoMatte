@@ -22,6 +22,10 @@ struct AutoMatteApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Open…") { open() }.keyboardShortcut("o")
+                Button("Save All") { store.saveAll() }.keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(!store.hasUnsaved)
+                Button("Stop") { store.stop() }.keyboardShortcut(".", modifiers: .command)
+                    .disabled(!store.hasQueued)
                 Button("Clear") { store.clear() }.keyboardShortcut(.delete, modifiers: .command)
             }
         }
@@ -33,7 +37,8 @@ struct AutoMatteApp: App {
     private func open() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = [.image]
+        panel.canChooseDirectories = true
+        panel.allowedContentTypes = [.image, .folder]
         if panel.runModal() == .OK { store.add(panel.urls) }
     }
 }
@@ -42,8 +47,12 @@ extension Store {
     static let shared = Store()
 }
 
-/// Files dropped on the Dock icon or opened with "Open With".
+/// Files and folders dropped on the Dock icon or opened with "Open With"; the Dock icon while the app is open.
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated { DockIcon.showOpen() }
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         Task { @MainActor in Store.shared.add(urls) }
     }

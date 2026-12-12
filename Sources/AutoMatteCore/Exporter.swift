@@ -13,13 +13,14 @@ public enum OutputFormat: String, Codable, CaseIterable, Identifiable {
 
     public var id: String { rawValue }
     public var fileExtension: String { self == .jpeg ? "jpg" : rawValue }
-    var type: UTType { switch self { case .png: .png; case .jpeg: .jpeg; case .avif: UTType("public.avif") ?? .png } }
+    /// `nil` when this system does not know the type: never a PNG written under another name.
+    var type: UTType? { switch self { case .png: .png; case .jpeg: .jpeg; case .avif: UTType("public.avif") } }
     public var keepsTransparency: Bool { self != .jpeg }
 
     /// Formats this Mac can actually write (AVIF depends on the OS).
     public static var available: [OutputFormat] {
         let ids = CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []
-        return allCases.filter { ids.contains($0.type.identifier) }
+        return allCases.filter { f in f.type.map { ids.contains($0.identifier) } ?? false }
     }
 }
 
@@ -33,7 +34,8 @@ public enum Exporter {
         } else {
             cg = flattened(image, onto: flatten)
         }
-        guard let cg, let dest = CGImageDestinationCreateWithURL(url as CFURL, format.type.identifier as CFString, 1, nil) else {
+        guard let cg, let type = format.type,
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else {
             throw RasterError.cannotWrite(url, format.rawValue)
         }
         var props: [CFString: Any] = [:]
@@ -73,11 +75,17 @@ public enum OutputNaming {
         return base.isEmpty ? filename : base
     }
 
+    /// What a typed SKU may hold in a file name: letters, digits, `-` and `_`. No `/`, `:` or `..`.
+    public static func sanitized(_ typed: String?) -> String {
+        String((typed ?? "").unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "-" || $0 == "_" }
+            .map(Character.init))
+    }
+
     /// The SKU typed by the user wins, then a SKU at the start of the name, then the base name.
     public static func outputName(for input: URL, sku typed: String? = nil, format: OutputFormat) -> String {
         let name = input.lastPathComponent
-        let trimmed = typed?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let stem = !trimmed.isEmpty ? trimmed : (sku(in: name) ?? baseName(of: name))
+        let clean = sanitized(typed)
+        let stem = !clean.isEmpty ? clean : (sku(in: name) ?? baseName(of: name))
         return stem + "." + format.fileExtension
     }
 }

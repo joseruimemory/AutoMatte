@@ -9,7 +9,7 @@ struct SettingsView: View {
     @AppStorage(Keys.bgTolerance) private var bgTolerance = 8.0
     @AppStorage(Keys.shadowTolerance) private var shadowTolerance = 40.0
     @AppStorage(Keys.centroid) private var centroid = false
-    @AppStorage(Keys.formats) private var formats = "jpeg"
+    @AppStorage(Keys.formats) private var formats = "png"
     @AppStorage(Keys.flatten) private var flatten = "FFFFFF"
     @AppStorage(Keys.folder) private var folder = AppSettings.defaultFolder.path
     @AppStorage(Keys.autoSave) private var autoSave = true
