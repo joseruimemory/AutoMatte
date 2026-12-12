@@ -37,6 +37,28 @@ final class SyntheticTests: XCTestCase {
         XCTAssertFalse(r.needsReview, "\(r.flags)")
     }
 
+    /// The almost white top of a box is too close to the background for the colour flood, which takes it away;
+    /// the subject mask is sure of it, so it comes back. The cast shadow still goes.
+    func testAlmostWhiteTopFaceComesBack() throws {
+        let front = CGRect(x: 180, y: 140, width: 240, height: 230)
+        let top = CGRect(x: 180, y: 100, width: 240, height: 40)
+        let img = Draw.image(w, h) { ctx in
+            ctx.setFillColor(Draw.rgb(0.78, 0.78, 0.78))
+            ctx.fillEllipse(in: CGRect(x: 150, y: 355, width: 300, height: 40))
+            ctx.setFillColor(Draw.rgb(0.965, 0.967, 0.972))             // the top: ΔE ≈ 2 from white
+            ctx.fill(top)
+            ctx.setFillColor(Draw.rgb(0.3, 0.45, 0.7))
+            ctx.fill(front)
+        }
+        let r = try Matte(options: options, maskProvider: FakeMask { w, h in Draw.mask(w, h, [front, top]) }).process(img)
+        let topPixels = (106..<134).flatMap { y in (190..<410).map { y * self.w + $0 } }
+        XCTAssertGreaterThan(Check.opaqueShare(r, topPixels), 0.999, "the light top must come back")
+        let shadow = (380..<392).flatMap { y in (170..<430).map { y * self.w + $0 } }
+        XCTAssertEqual(shadow.filter { r.sourceAlpha[$0] > 0 }.count, 0, "the shadow must go")
+        Check.cornersClear(r)
+        Check.areaOnTarget(r)
+    }
+
     /// A box whose saturated band at the base is missing from the subject mask (what Vision does to the One
     /// Piece box set). The band is not neutral, so it is never a shadow candidate, and it stays.
     func testSaturatedBandStaysWhenTheSubjectMaskEatsIt() throws {

@@ -91,6 +91,11 @@ public struct Matte {
                     fg[i] = false
                     removed[i] = true
                 }
+                // The flood takes away anything close to the background colour, so an almost white face (the
+                // light top of a box) goes with it. Where the subject mask is sure, well inside its own soft
+                // border, and the area touches what the colour kept, it comes back.
+                let core = Morphology.erode(subject.map { $0 >= 0.9 }, width: w, height: h, radius: 2)
+                fg = Morphology.addConnected(core, to: fg, width: w, height: h)
             } else {
                 flags.insert(.noSubject)
             }

@@ -1,0 +1,297 @@
+import AppKit
+import AutoMatteCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct MainView: View {
+    @EnvironmentObject var store: Store
+    @State private var targeted = false
+    @AppStorage(Keys.pageColor) private var pageColor = "DAE8F0"
+    @AppStorage("previewOnPage") private var onPage = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                if let item = store.selected {
+                    ItemView(item: item, onPage: onPage, page: Hex.color(pageColor))
+                        .id(item.id)
+                } else {
+                    DropHint(targeted: targeted)
+                }
+                if targeted && store.selected != nil {
+                    RoundedRectangle(cornerRadius: 18).strokeBorder(Color.accentColor, lineWidth: 3).padding(6)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if store.items.count > 1 {
+                Divider()
+                QueueStrip()
+            }
+        }
+        .frame(minWidth: 380, idealWidth: 440, minHeight: 440, idealHeight: 540)
+        .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
+            load(providers)
+            return true
+        }
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Toggle(isOn: $onPage) { Label("Page colour", systemImage: "square.fill") }
+                    .help("Show the result on the page colour instead of the checkerboard")
+                    .disabled(store.selected == nil)
+            }
+        }
+    }
+
+    private func load(_ providers: [NSItemProvider]) {
+        let group = DispatchGroup()
+        var urls: [URL] = []
+        let lock = NSLock()
+        for p in providers {
+            group.enter()
+            _ = p.loadObject(ofClass: URL.self) { url, _ in
+                if let url { lock.lock(); urls.append(url); lock.unlock() }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) {
+            store.add(urls.sorted { $0.lastPathComponent < $1.lastPathComponent })
+        }
+    }
+}
+
+/// The empty window: the whole of it is the target.
+struct DropHint: View {
+    let targeted: Bool
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "scissors")
+                .font(.system(size: 54, weight: .light))
+                .rotationEffect(.degrees(targeted ? -18 : 0))
+                .scaleEffect(targeted ? 1.12 : 1)
+            Text("Drop images here")
+                .font(.title2.weight(.semibold))
+            Text("The background goes, and every object comes out with the same visual weight.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 280)
+        }
+        .foregroundStyle(targeted ? Color.accentColor : Color.primary)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 18)
+                .strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                .foregroundStyle(targeted ? Color.accentColor : Color.secondary.opacity(0.5))
+                .padding(14)
+        )
+        .animation(.spring(response: 0.35, dampingFraction: 0.6), value: targeted)
+    }
+}
+
+/// One picture: the photo, the sweep that takes the background away, and the result you drag out.
+struct ItemView: View {
+    @EnvironmentObject var store: Store
+    let item: Item
+    let onPage: Bool
+    let page: Color
+    /// 0: all photo, 1: all cut-out.
+    @State private var sweep: CGFloat = 0
+    @State private var showBefore = false
+    @State private var sku = ""
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ZStack {
+                stage
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator))
+                if case .working = item.state { ProgressView().controlSize(.large) }
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            footer
+                .padding(.horizontal, 16)
+                .padding(.bottom, 14)
+        }
+        .onAppear { sku = item.sku; if item.isDone { sweep = 1 } }
+        .onChange(of: item.isDone) { _, done in
+            guard done else { return }
+            withAnimation(.easeInOut(duration: 0.9)) { sweep = 1 }
+        }
+    }
+
+    private var stage: some View {
+        GeometryReader { g in
+            ZStack {
+                if onPage { page } else { Checkerboard() }
+                if let result = item.result {
+                    Image(nsImage: result).resizable().interpolation(.high).scaledToFit()
+                        .onDrag { provider() }
+                        .help("Drag the result out")
+                }
+                if let original = item.original, sweep < 1 || showBefore {
+                    ZStack {
+                        Color(white: 1)
+                        Image(nsImage: original).resizable().interpolation(.high).scaledToFit()
+                    }
+                    .mask(alignment: .trailing) {
+                        Rectangle().frame(width: showBefore ? g.size.width : g.size.width * (1 - sweep))
+                    }
+                    .allowsHitTesting(false)
+                }
+                if sweep > 0 && sweep < 1 {
+                    // The edge of the sweep: a thin bright blade.
+                    LinearGradient(colors: [.clear, .white.opacity(0.9), .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 14)
+                        .shadow(color: .accentColor.opacity(0.8), radius: 8)
+                        .position(x: g.size.width * sweep, y: g.size.height / 2)
+                        .frame(height: g.size.height)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var footer: some View {
+        switch item.state {
+        case .queued, .working:
+            Text(item.source.lastPathComponent).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+        case .failed(let message):
+            Label(message, systemImage: "xmark.octagon.fill").foregroundStyle(.red).font(.callout)
+        case .done:
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    StatusBadge(flags: item.flags)
+                    Text(String(format: NSLocalizedString("area %d %%, scale %.2f", comment: "area and scale"),
+                                Int((item.area * 100).rounded()), item.scale))
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    Spacer()
+                    Button {
+                    } label: { Image(systemName: "eye") }
+                        .buttonStyle(.borderless)
+                        .help("Hold to see the original")
+                        .simultaneousGesture(DragGesture(minimumDistance: 0)
+                            .onChanged { _ in showBefore = true }
+                            .onEnded { _ in showBefore = false })
+                }
+                HStack(spacing: 8) {
+                    if !item.hasSkuInName {
+                        TextField("SKU", text: $sku)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 110)
+                            .onSubmit { saveWithSku() }
+                    }
+                    Text(item.files.first?.lastPathComponent ?? "")
+                        .font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    if item.savedTo != nil {
+                        Button { store.revealInFinder(item.id) } label: { Label("Saved", systemImage: "checkmark.circle.fill") }
+                            .buttonStyle(.borderless).foregroundStyle(.green)
+                            .help("Show in Finder")
+                    }
+                    Button("Save") { saveWithSku() }
+                        .keyboardShortcut("s", modifiers: .command)
+                }
+            }
+        }
+    }
+
+    private func saveWithSku() {
+        if !item.hasSkuInName { store.setSku(sku, for: item.id) }
+        store.save(item.id)
+    }
+
+    private func provider() -> NSItemProvider {
+        if !item.hasSkuInName && sku != item.sku { store.setSku(sku, for: item.id) }
+        let current = store.items.first { $0.id == item.id }?.files.first
+        return current.flatMap { NSItemProvider(contentsOf: $0) } ?? NSItemProvider()
+    }
+}
+
+struct StatusBadge: View {
+    let flags: [MatteResult.Flag]
+
+    var body: some View {
+        if flags.isEmpty {
+            Label("Ready", systemImage: "checkmark.seal.fill")
+                .labelStyle(.titleAndIcon).font(.callout.weight(.semibold)).foregroundStyle(.green)
+        } else {
+            Label("Check", systemImage: "exclamationmark.triangle.fill")
+                .labelStyle(.titleAndIcon).font(.callout.weight(.semibold)).foregroundStyle(.orange)
+                .help(flags.map(Self.explain).joined(separator: "\n"))
+        }
+    }
+
+    static func explain(_ f: MatteResult.Flag) -> String {
+        switch f {
+        case .scaleLimited: return NSLocalizedString("Too wide or tall for the target area: scaled down to keep the margin.", comment: "")
+        case .masksDisagree: return NSLocalizedString("The colour cut and the subject detection disagree: look at the edges.", comment: "")
+        case .touchesEdge: return NSLocalizedString("The object runs off the edge of the photo: part of it may be missing.", comment: "")
+        case .noSubject: return NSLocalizedString("No subject found: a shadow on the floor may have stayed.", comment: "")
+        }
+    }
+}
+
+struct QueueStrip: View {
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(store.items) { item in
+                    Button { store.selection = item.id } label: {
+                        ZStack(alignment: .bottomTrailing) {
+                            Group {
+                                if let img = item.result ?? item.original {
+                                    Image(nsImage: img).resizable().scaledToFit()
+                                } else {
+                                    Color.secondary.opacity(0.2)
+                                }
+                            }
+                            .frame(width: 52, height: 52)
+                            .background(Checkerboard(cell: 5))
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .overlay(RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(item.id == store.selected?.id ? Color.accentColor : Color.clear, lineWidth: 2))
+                            dot(item).offset(x: 3, y: 3)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help(item.source.lastPathComponent)
+                }
+            }
+            .padding(10)
+        }
+        .frame(height: 74)
+    }
+
+    @ViewBuilder private func dot(_ item: Item) -> some View {
+        switch item.state {
+        case .queued: Circle().fill(Color.secondary).frame(width: 10, height: 10)
+        case .working: ProgressView().controlSize(.mini)
+        case .failed: Circle().fill(Color.red).frame(width: 10, height: 10)
+        case .done: Circle().fill(item.flags.isEmpty ? Color.green : Color.orange).frame(width: 10, height: 10)
+        }
+    }
+}
+
+/// The usual transparency pattern.
+struct Checkerboard: View {
+    var cell: CGFloat = 10
+
+    var body: some View {
+        Canvas { ctx, size in
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(white: 0.96)))
+            let cols = Int(size.width / cell) + 1, rows = Int(size.height / cell) + 1
+            var path = Path()
+            for r in 0..<rows {
+                for c in 0..<cols where (r + c) % 2 == 0 {
+                    path.addRect(CGRect(x: CGFloat(c) * cell, y: CGFloat(r) * cell, width: cell, height: cell))
+                }
+            }
+            ctx.fill(path, with: .color(Color(white: 0.86)))
+        }
+    }
+}

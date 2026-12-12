@@ -126,6 +126,48 @@ enum Morphology {
         let minimum = max(64, largest / 100)
         return (0..<n).map { m[$0] && sizes[Int(label[$0])] >= minimum }
     }
+
+    /// Square erosion: a pixel stays only if every pixel within `radius` is set. The image border does not erode.
+    static func erode(_ m: [Bool], width w: Int, height h: Int, radius r: Int) -> [Bool] {
+        var rows = m
+        for y in 0..<h {
+            for x in 0..<w where m[y * w + x] {
+                for d in -r...r where x + d >= 0 && x + d < w && !m[y * w + x + d] { rows[y * w + x] = false; break }
+            }
+        }
+        var out = rows
+        for y in 0..<h {
+            for x in 0..<w where rows[y * w + x] {
+                for d in -r...r where y + d >= 0 && y + d < h && !rows[(y + d) * w + x] { out[y * w + x] = false; break }
+            }
+        }
+        return out
+    }
+
+    /// `base` plus the parts of `extra` that touch it, directly or through other `extra` pixels.
+    static func addConnected(_ extra: [Bool], to base: [Bool], width w: Int, height h: Int) -> [Bool] {
+        var out = base
+        var queue: [Int] = []
+        for i in 0..<(w * h) where extra[i] && !base[i] {
+            let x = i % w, y = i / w
+            if (x > 0 && base[i - 1]) || (x < w - 1 && base[i + 1]) || (y > 0 && base[i - w]) || (y < h - 1 && base[i + w]) {
+                out[i] = true
+                queue.append(i)
+            }
+        }
+        var head = 0
+        while head < queue.count {
+            let i = queue[head]
+            head += 1
+            let x = i % w, y = i / w
+            for j in [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]
+            where j >= 0 && extra[j] && !out[j] {
+                out[j] = true
+                queue.append(j)
+            }
+        }
+        return out
+    }
 }
 
 enum Edges {

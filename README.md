@@ -1,0 +1,139 @@
+<p align="center"><img src="docs/icon.png" width="128" alt="AutoMatte icon"></p>
+
+# AutoMatte
+
+A small native Mac app (and a command-line tool) that takes product photos of box sets, slipcases and special
+editions, removes the background and gives every object the **same visual weight**. Drop the photo on the
+window, drag the clean image out.
+
+Publisher photos of boxed products arrive in every possible framing: some fill the frame, some float small in a sea of
+white, many carry a soft shadow on the floor. Side by side in a shop they look uneven. AutoMatte cuts the object out
+and scales it so that its *area*, not its bounding box, covers a fixed share of a square canvas.
+
+![Before and after](docs/before-after.png)
+
+*Made-up product photos (top) and what AutoMatte makes of them (bottom), shown on a page colour. The shadows are gone,
+and the three objects now carry the same visual weight. The wide one could not grow to the target area without
+breaking the margin, so it is flagged for review instead of being cropped.*
+
+Everything runs on your Mac with Apple frameworks only (Vision, Core Image, ImageIO, SwiftUI). No network, no
+telemetry, no downloaded models.
+
+## The app
+
+- Drop one or many images on the window (or on the Dock icon). JPEG, PNG, HEIC, AVIF, WebP and anything else
+  ImageIO reads.
+- The background is swept away, and the result appears on a checkerboard, or on your page colour with the toolbar
+  toggle. Hold the eye button to see the original.
+- Drag the result out to the Finder or to another app, or press **Save** (⌘S) to write it to the output folder.
+- If the file name starts with a six-digit SKU (`205065.jpg.avif`), the output is named after it (`205065.jpg`) and,
+  if you want, saved automatically. Otherwise a SKU field lets you type one before saving; leave it empty to keep the
+  base name (`81Hf37YX6ML._SL1500_.jpg.avif` → `81Hf37YX6ML.jpg`).
+- A badge says **Ready** or **Check**. Check means one of these happened:
+  - the object is too wide or too tall to reach the target area inside the minimum margin, so it was scaled less;
+  - the colour cut and the subject detection disagree by more than 25 % of the area;
+  - the object runs off the edge of the original photo;
+  - no subject was found, so a shadow on the floor may have stayed.
+- Settings: target area, canvas size, minimum margin, centring, tolerances, output formats, JPEG background colour,
+  output folder, page colour.
+
+The interface is in English and European Portuguese.
+
+## The command-line tool
+
+```sh
+automatte in1.avif in2.jpg -o out/ --area 0.42 --size 2048 --format png,jpeg
+automatte 81Hf37YX6ML._SL1500_.jpg.avif --sku 204512 --format jpeg --flatten FFFFFF
+automatte *.avif -o out/ --json
+```
+
+| Option | Default | |
+|---|---|---|
+| `-o`, `--output` | current folder | output folder |
+| `--area` | 0.42 | share of the canvas covered by the object's alpha |
+| `--size` | 2048 | side of the square canvas, in pixels |
+| `--margin` | 0.04 | minimum free margin on each side, as a share of the side |
+| `--format` | jpeg | any of `jpeg`, `png`, `avif`, comma separated |
+| `--flatten` | FFFFFF | background colour for JPEG |
+| `--bg-tolerance` | 8 | ΔE below which a pixel reached from the border is background |
+| `--shadow-tolerance` | 40 | how much darker than the background (L\*) a neutral cast shadow can be |
+| `--centroid` | off | centre on the alpha centroid instead of the bounding box |
+| `--sku` | | name the output after this SKU (single image only) |
+| `--json` | off | machine-readable report |
+
+Exit status: 0 when every image is fine, 2 when at least one needs a look, 1 on an error.
+
+WebP output is not offered: ImageIO reads WebP but cannot write it, and AutoMatte has no third-party dependencies.
+
+## How it works
+
+**1. What is the background?** The outer two-pixel ring is sampled. If at least 95 % of it is within ΔE 3 of one
+colour (almost always white), the background is *uniform*. Otherwise the subject mask alone is used.
+
+**2. Uniform background: a hybrid matte.**
+
+- **Colour flood** (`M_flood`): everything the background cannot reach from the border, walking only through pixels
+  within ΔE 8 of the background colour. White *inside* the object stays, because the walk never gets there, and a
+  saturated band at the base of a box stays, because it is not background-coloured. This is where Vision alone
+  fails: it tends to eat patterned bands at the base of box sets.
+- **Shadow candidates** (`S`): pixels the flood kept that are neutral (low chroma), darker than the background but
+  not by more than the shadow tolerance, and connected to the background.
+- **Subject mask** (`M_vision`): Apple's on-device subject lifting (`VNGenerateForegroundInstanceMaskRequest`), all
+  instances merged.
+- **Final mask** = `M_flood − (S ∩ ¬M_vision)`, plus the parts of the subject mask's confident core that touch it.
+  A grey cast shadow goes, because it is neutral and Vision says it is background. A silver slipcase stays: it is
+  neutral too, but Vision says it is the object. An almost-white top face, which the colour flood takes for
+  background, comes back from the subject mask. If no subject is found at all, nothing is subtracted and the image is
+  flagged.
+
+**3. Edges.** For each edge pixel, the object colour F is taken from the solid pixels next to it and the background
+colour B from the pixels just outside (the background, or the grey of a removed shadow). The coverage is the
+projection `α = (I − B)·(F − B) / |F − B|²`, and the colour is decontaminated, `C = (I − (1 − α)·B) / α`, so there is
+no white fringe when the cut-out sits on a dark page.
+
+**4. Equal-area normalisation.** The image is cropped to the alpha's bounding box and scaled by
+
+```
+k = √(A · N² / Σα)
+```
+
+where A is the target area (0.42), N the canvas side and Σα the object's alpha summed over the original pixels. Every
+object then covers the same share of the canvas, whatever its shape: a tall book, a wide box set and a small square
+volume look equally heavy next to each other. If the scaled object would not fit inside the minimum margin, k is capped
+and the image is flagged. The object is centred on its bounding box (or, optionally, on its alpha centroid).
+
+**5. Output.** PNG (RGBA, 8-bit, sRGB) or AVIF keep the transparency. JPEG is flattened onto a colour of your choice,
+for pipelines that only take JPEG. Nothing is added: no synthetic shadows, reflections or perspective.
+
+## Building
+
+Requires macOS 14 or later and Xcode 15 or later (Swift 5.10).
+
+```sh
+swift test -c release       # the tests (seconds; a debug build takes a couple of minutes)
+./Scripts/build-app.sh      # build/AutoMatte.app and build/automatte, ad-hoc signed
+```
+
+`swift Scripts/make-icon.swift` redraws the icon.
+
+The app is ad-hoc signed, which is fine on your own Mac. To share the binary, sign it with a Developer ID and notarise it.
+
+## Tests
+
+`swift test` runs synthetic fixtures for the four hard cases: a silver box with a shadow, a saturated band that the
+subject mask misses, an almost-white top face, and a wide multi-piece object. The subject mask is injected, so these
+tests do not depend on what Vision makes of a drawing. Each test checks that:
+
+- the four corners are transparent;
+- the area is on target ±0.5 %, unless the scale was capped;
+- there is no halo: the mean luminance of the soft edge is within 10 % of the solid pixels next to it;
+- the specific feature survives.
+
+There are also tests on four real product photos (a silver slipcase, a tall deluxe edition, a box set with a patterned
+band, and a three-piece set with a floor shadow), with the real Vision mask. Those photos belong to their publishers
+and are not in this repository. Put them in `Samples/` (or point `AUTOMATTE_SAMPLES` at a folder) to run them;
+otherwise they are skipped.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
