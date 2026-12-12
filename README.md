@@ -36,7 +36,13 @@ telemetry, no downloaded models.
 - **Ray gun** (the scope button in the toolbar): click a piece of background the cut left behind, and it goes, with
   a soft edge, as in the automatic cut; Option-click brings back a piece that went by mistake (the white top of a box).
   The image is cut to the object again, the outputs are written again (and saved again if they had been saved), and
-  ⌘Z undoes each shot.
+  ⌘Z undoes each shot. While you aim, a loupe beside the sight shows the result four times larger.
+- **Ray gun in the Finder**, as AppZapper's: ⌥⌘Z, or the scope in the menu bar, puts the gun in the pointer over every
+  screen; click a picture on the Desktop or in a Finder window, and its background goes, with the PNG beside it (named
+  after the SKU; nothing of yours is replaced, a name already taken gets «-AutoMatte»). Esc, a right click or ⌥⌘Z put
+  it down. macOS asks once for the Accessibility permission, to know which file is under the gun (with the ad-hoc
+  signature of a local build, it may ask again after each build). The app stays in the menu bar when its window is
+  closed; quit it from there or with ⌘Q.
 - Folders can be dropped too: the images inside them join the queue. **Stop** (⌘.) drops the images still waiting.
 - A badge says **Ready** or **Check**. Check means one of these happened:
   - on the square canvas, the object is too wide or too tall to reach the target area inside the minimum margin, so it
@@ -96,12 +102,10 @@ colour (almost always white), the background is *uniform*. Otherwise the subject
   shadows are often a little blue), darker than the background but not by more than the shadow tolerance, and
   connected to the background.
 - **Subject mask** (`M_vision`): Apple's on-device subject lifting (`VNGenerateForegroundInstanceMaskRequest`), all
-  instances merged. When it covers less than half of what the flood kept, it found a figure in the cover art rather
-  than the box, and the coarse objectness saliency (`VNGenerateObjectnessBasedSaliencyImageRequest`, holes filled)
-  joins it.
+  instances merged.
 - **Faces**: rectangles found with full confidence (`VNDetectRectanglesRequest`), a box's front and spine. A face the
   flood mostly kept is filled in, and counts as subject: cover art that runs white into the white background at the
-  box's edge (clouds, snow) stays.
+  box's edge (clouds, snow) stays, also when the subject lifting took a figure in the cover art for the subject.
 - **Final mask** = `M_flood − (S ∩ ¬M_vision)`, plus the parts of the subject mask's confident core that touch it.
   A grey cast shadow goes, because it is neutral and Vision says it is background. A silver slipcase stays: it is
   neutral too, but Vision says it is the object. An almost-white top face, which the colour flood takes for

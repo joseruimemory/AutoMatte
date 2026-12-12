@@ -50,3 +50,6 @@
 "Ray gun: click a piece of background that stayed to take it away; Option-click brings back what went by mistake. ⌘Z undoes." = "Pistola de raios: um clique num bocado de fundo que ficou tira-o; com Option, o clique devolve o que saiu por engano. ⌘Z desfaz.";
 "Ray Gun" = "Tiro da pistola";
 "Bring Back" = "Devolver";
+"Ray Gun in the Finder" = "Pistola de raios no Finder";
+"Show AutoMatte" = "Mostrar o AutoMatte";
+"Quit AutoMatte" = "Sair do AutoMatte";

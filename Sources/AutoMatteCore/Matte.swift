@@ -86,23 +86,25 @@ public struct Matte {
         if uniform {
             let bgLab = ColorMath.lab(ring.color)
             var fg = FloodFill.foreground(lab: lab, width: w, height: h, background: bgLab, tolerance: o.backgroundTolerance)
-            // The subject mask found a piece of the product (a figure in its cover art), not the product: it covers
-            // less than half of what the colour cut kept. The coarse object mask, which sees the whole box, joins it.
-            if let s = subject, let photo {
-                let colourArea = Float(fg.reduce(0) { $0 + ($1 ? 1 : 0) })
-                if s.reduce(0, +) < 0.5 * colourArea, let whole = try maskProvider.objectMask(for: photo) {
-                    subject = zip(s, whole).map { max($0, $1) }
-                }
-            }
-            // The flat faces of the box: what the flood took from inside one (white clouds that run into the white
-            // background at the box's edge) comes back, and nothing inside one is taken for a shadow. Only a face
-            // the colour cut already mostly kept: one that is mostly background is not the product's.
-            if let photo {
-                for quad in try maskProvider.faces(for: photo) {
-                    let inside = Faces.pixels(inside: quad, width: w, height: h, inset: 2)
-                    guard !inside.isEmpty, Float(inside.filter { fg[$0] }.count) >= 0.8 * Float(inside.count) else { continue }
-                    for i in inside { fg[i] = true }
-                    if subject != nil { for i in inside { subject![i] = 1 } }
+            // What Vision itself said, before the faces: a big disagreement with the colour cut still asks for a look.
+            let visionArea = subject?.reduce(0, +)
+            // The flat faces of the box (Rui, 12-Dec-2026, 199200: the subject lifting took Superman in the cover art
+            // for the subject): what the flood took from inside one (white clouds that run into the white background
+            // at the box's edge) comes back, and nothing inside one is taken for a shadow. Only a face the colour cut
+            // already mostly kept: one that is mostly background is not the product's. An improvement only: if the
+            // detection fails, the cut goes on without it.
+            if let photo, let quads = try? maskProvider.faces(for: photo) {
+                for quad in quads {
+                    var total = 0, kept = 0
+                    Faces.forEach(inside: quad, width: w, height: h, inset: 2) { i in
+                        total += 1
+                        if fg[i] { kept += 1 }
+                    }
+                    guard total > 0, Float(kept) >= 0.8 * Float(total) else { continue }
+                    Faces.forEach(inside: quad, width: w, height: h, inset: 2) { i in
+                        fg[i] = true
+                        subject?[i] = 1
+                    }
                 }
             }
             let shadow = Shadow.connectedCandidates(lab: lab, foreground: fg, width: w, height: h, background: bgLab,
@@ -124,9 +126,8 @@ public struct Matte {
             fg = Morphology.keepSignificantComponents(fg, width: w, height: h)
             cut = Edges.matte(source, mask: fg, excluded: removed, background: ring.color)
 
-            if let subject {
+            if let subjectArea = visionArea {
                 let colourArea = fg.reduce(0) { $0 + ($1 ? 1 : 0) }
-                let subjectArea = subject.reduce(0, +)
                 if colourArea > 0, abs(Float(colourArea) - subjectArea) / Float(colourArea) > 0.25 {
                     flags.insert(.masksDisagree)
                 }

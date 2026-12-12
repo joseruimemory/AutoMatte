@@ -104,6 +104,8 @@ struct ItemView: View {
     /// 0: all photo, 1: all cut-out.
     @State private var sweep: CGFloat = 0
     @State private var showBefore = false
+    /// Where the ray gun points, in the stage's coordinates: the loupe follows it.
+    @State private var aim: CGPoint?
 
     var body: some View {
         VStack(spacing: 10) {
@@ -161,9 +163,22 @@ struct ItemView: View {
                                         undoManager: undoManager)
                         }
                         .onContinuousHover { phase in
-                            if case .active = phase { NSCursor.crosshair.set() } else { NSCursor.arrow.set() }
+                            if case .active(let p) = phase {
+                                NSCursor.crosshair.set()
+                                aim = p
+                            } else {
+                                NSCursor.arrow.set()
+                                aim = nil
+                            }
                         }
-                        .onDisappear { NSCursor.arrow.set() }
+                        .onDisappear { NSCursor.arrow.set(); aim = nil }
+                    if let p = aim {
+                        // The loupe beside the sight, never under it, inside the stage.
+                        Loupe(image: result, aim: p, stage: g.size, page: onPage ? page : nil)
+                            .position(x: p.x + 90 < g.size.width - 6 ? p.x + 90 : p.x - 90,
+                                      y: min(max(p.y - 90, 66), g.size.height - 66))
+                            .allowsHitTesting(false)
+                    }
                 }
                 if sweep > 0 && sweep < 1 {
                     // The edge of the sweep: a thin bright blade.
@@ -298,6 +313,43 @@ struct QueueStrip: View {
         case .failed: Circle().fill(Color.red).frame(width: 10, height: 10)
         case .done: Circle().fill(item.flags.isEmpty ? Color.green : Color.orange).frame(width: 10, height: 10)
         }
+    }
+}
+
+/// The ray gun's loupe (Rui, 12-Dec-2026: «A mira devia ter uma lupa integrada... apontávamos a mira a uma zona que
+/// amplia»): the result around the sight, four times larger, pixel for pixel, with the cross where the shot lands.
+struct Loupe: View {
+    let image: NSImage
+    /// The sight, in the stage's coordinates.
+    let aim: CGPoint
+    let stage: CGSize
+    let page: Color?
+    var side: CGFloat = 120
+    var zoom: CGFloat = 4
+
+    var body: some View {
+        let w = image.size.width, h = image.size.height
+        let f = min(stage.width / max(w, 1), stage.height / max(h, 1))
+        // The sight in the displayed image's coordinates, then at the loupe's zoom.
+        let qx = (aim.x - (stage.width - w * f) / 2) * zoom, qy = (aim.y - (stage.height - h * f) / 2) * zoom
+        ZStack(alignment: .topLeading) {
+            if let page { page } else { Checkerboard(cell: 6) }
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.none)
+                .frame(width: w * f * zoom, height: h * f * zoom)
+                .offset(x: side / 2 - qx, y: side / 2 - qy)
+        }
+        .frame(width: side, height: side, alignment: .topLeading)
+        .clipShape(Circle())
+        .overlay {
+            ZStack {
+                Rectangle().fill(Color.red.opacity(0.9)).frame(width: 1, height: 22)
+                Rectangle().fill(Color.red.opacity(0.9)).frame(width: 22, height: 1)
+            }
+        }
+        .overlay(Circle().strokeBorder(Color.primary.opacity(0.6), lineWidth: 2))
+        .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
     }
 }
 

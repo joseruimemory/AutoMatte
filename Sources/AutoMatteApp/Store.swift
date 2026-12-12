@@ -32,6 +32,10 @@ struct Item: Identifiable {
     var backdrop: URL?
     /// A ray gun shot is being worked out.
     var busy = false
+    /// Shot with the gun in the Finder: the PNG goes beside the picture, as soon as it is cut.
+    var besideSource = false
+    /// Where the outputs were saved, under the names they got there.
+    var savedFiles: [URL] = []
 
     var hasSkuInName: Bool { OutputNaming.sku(in: source.lastPathComponent) != nil }
     var isDone: Bool { if case .done = state { return true } else { return false } }
@@ -49,13 +53,19 @@ final class Store: ObservableObject {
 
     static let workRoot = FileManager.default.temporaryDirectory.appendingPathComponent("AutoMatte", isDirectory: true)
 
+    /// A picture shot with the gun in the Finder: it joins the queue, and its PNG goes beside it.
+    func zap(_ url: URL) {
+        add([url], besideSource: true)
+    }
+
     /// Image files, and the images inside dropped folders (subfolders included, hidden files left out).
-    func add(_ urls: [URL]) {
+    func add(_ urls: [URL], besideSource: Bool = false) {
         let images = urls.flatMap(Self.images(in:))
         guard !images.isEmpty else { return }
         for url in images {
             var item = Item(source: url)
             item.original = NSImage(contentsOf: url)
+            item.besideSource = besideSource
             items.append(item)
         }
         selection = items[items.count - images.count].id
@@ -146,7 +156,11 @@ final class Store: ObservableObject {
                 items[i].state = .done
                 // A name without a SKU waits for one to be typed (or for Save, which keeps the base name).
                 // And an image marked "Check" waits to be looked at.
-                if AppSettings.autoSave && items[i].hasSkuInName && items[i].flags.isEmpty { save(id) }
+                if items[i].besideSource {
+                    save(id, to: items[i].source.deletingLastPathComponent())
+                } else if AppSettings.autoSave && items[i].hasSkuInName && items[i].flags.isEmpty {
+                    save(id)
+                }
             case .failure(let error):
                 items[i].state = .failed("\(error)")
             }
@@ -265,17 +279,28 @@ final class Store: ObservableObject {
         for item in items where item.isDone && item.savedTo == nil { save(item.id) }
     }
 
-    /// Copies the outputs into the output folder, replacing files of the same name.
-    func save(_ id: UUID) {
+    /// Copies the outputs into the output folder (or the one given), replacing files of the same name, but never the
+    /// picture itself: a PNG shot in the Finder keeps its original, and the cut-out gets «-AutoMatte» in its name.
+    func save(_ id: UUID, to chosen: URL? = nil) {
         guard let i = items.firstIndex(where: { $0.id == id }), items[i].isDone else { return }
-        let folder = AppSettings.folder
+        let folder = chosen ?? items[i].savedTo ?? AppSettings.folder
         // Saved again after a ray gun shot: our own earlier copy is written over (the shot can be undone), so the
         // Trash does not fill up with one copy per shot.
         let ours = items[i].savedTo == folder
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var saved: [URL] = []
             for file in items[i].files {
-                let target = folder.appendingPathComponent(file.lastPathComponent)
+                var target = folder.appendingPathComponent(file.lastPathComponent)
+                // Beside a picture shot in the Finder, nothing of the user's is replaced: not the picture itself
+                // (the disk ignores case: IMG.PNG is img.png), nor another file of that name.
+                let isSource = target.standardizedFileURL.path.lowercased() == items[i].source.standardizedFileURL.path.lowercased()
+                let isOurs = items[i].savedFiles.contains { $0.path.lowercased() == target.path.lowercased() }
+                if isSource || (items[i].besideSource && !isOurs && FileManager.default.fileExists(atPath: target.path)) {
+                    target = folder.appendingPathComponent(file.deletingPathExtension().lastPathComponent + "-AutoMatte."
+                                                           + file.pathExtension)
+                }
+                saved.append(target)
                 if ours && FileManager.default.fileExists(atPath: target.path) {
                     try Data(contentsOf: file).write(to: target, options: .atomic)
                     continue
@@ -285,14 +310,14 @@ final class Store: ObservableObject {
                 try FileManager.default.copyItem(at: file, to: target)
             }
             items[i].savedTo = folder
+            items[i].savedFiles = saved
         } catch {
             items[i].state = .failed(error.localizedDescription)
         }
     }
 
     func revealInFinder(_ id: UUID) {
-        guard let item = items.first(where: { $0.id == id }), let saved = item.savedTo else { return }
-        let urls = item.files.map { saved.appendingPathComponent($0.lastPathComponent) }
-        NSWorkspace.shared.activateFileViewerSelecting(urls)
+        guard let item = items.first(where: { $0.id == id }), !item.savedFiles.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(item.savedFiles)
     }
 }
