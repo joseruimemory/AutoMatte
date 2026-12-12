@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     @AppStorage(Keys.area) private var area = 0.42
     @AppStorage(Keys.size) private var size = 2048
+    @AppStorage(Keys.layout) private var layout = MatteOptions.Layout.trimmed.rawValue
     @AppStorage(Keys.margin) private var margin = 0.04
     @AppStorage(Keys.bgTolerance) private var bgTolerance = 8.0
     @AppStorage(Keys.shadowTolerance) private var shadowTolerance = 40.0
@@ -14,6 +15,8 @@ struct SettingsView: View {
     @AppStorage(Keys.folder) private var folder = AppSettings.defaultFolder.path
     @AppStorage(Keys.autoSave) private var autoSave = true
     @AppStorage(Keys.pageColor) private var pageColor = "DAE8F0"
+
+    private var square: Bool { layout == MatteOptions.Layout.square.rawValue }
 
     var body: some View {
         Form {
@@ -34,14 +37,21 @@ struct SettingsView: View {
                 Toggle("Save automatically when the file name starts with a SKU", isOn: $autoSave)
             }
             Section("Size") {
+                Picker("Shape", selection: $layout) {
+                    Text("Cut to the object").tag(MatteOptions.Layout.trimmed.rawValue)
+                    Text("Square canvas").tag(MatteOptions.Layout.square.rawValue)
+                }
+                Picker(selection: $size) {
+                    ForEach([1024, 1600, 2048, 3000], id: \.self) { Text("\($0) px").tag($0) }
+                } label: {
+                    square ? Text("Canvas") : Text("Longest side, at most")
+                }
+                Group {
                 LabeledContent("Object area") {
                     HStack {
                         Slider(value: $area, in: 0.2...0.7, step: 0.01)
                         Text("\(Int((area * 100).rounded())) %").monospacedDigit().frame(width: 44, alignment: .trailing)
                     }
-                }
-                Picker("Canvas", selection: $size) {
-                    ForEach([1024, 1600, 2048, 3000], id: \.self) { Text("\($0) px").tag($0) }
                 }
                 LabeledContent("Minimum margin") {
                     HStack {
@@ -53,6 +63,9 @@ struct SettingsView: View {
                     Text("Bounding box").tag(false)
                     Text("Visual centre").tag(true)
                 }
+                }
+                // Area, margin and centring only mean something on the square canvas.
+                .disabled(!square)
             }
             Section("Cut-out") {
                 LabeledContent("Background tolerance") {

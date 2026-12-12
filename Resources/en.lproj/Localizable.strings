@@ -5,7 +5,7 @@
 "Drop images here" = "Drop images here";
 "The background goes, and every object comes out with the same visual weight." = "The background goes, and every object comes out with the same visual weight.";
 "Drag the result out" = "Drag the result out";
-"area %d %%, scale %.2f" = "area %d %%, scale %.2f";
+"%d × %d px, scale %.2f" = "%d × %d px, scale %.2f";
 "Hold to see the original" = "Hold to see the original";
 "SKU" = "SKU";
 "Saved" = "Saved";
@@ -25,6 +25,10 @@
 "Size" = "Size";
 "Object area" = "Object area";
 "Canvas" = "Canvas";
+"Shape" = "Shape";
+"Cut to the object" = "Cut to the object";
+"Square canvas" = "Square canvas";
+"Longest side, at most" = "Longest side, at most";
 "Minimum margin" = "Minimum margin";
 "Centre on" = "Centre on";
 "Bounding box" = "Bounding box";

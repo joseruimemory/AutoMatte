@@ -2,12 +2,14 @@ import AutoMatteCore
 import Foundation
 
 let usage = """
-usage: automatte <image>... [-o <dir>] [--area 0.42] [--size 2048] [--margin 0.04]
+usage: automatte <image>... [-o <dir>] [--size 2048] [--square] [--area 0.42] [--margin 0.04]
                  [--format png,jpeg,avif] [--flatten FFFFFF] [--bg-tolerance 8]
                  [--shadow-tolerance 40] [--centroid] [--sku <sku>] [--json]
 
-Cuts product photos out of their background and scales every object to the same visual weight
-(equal-area normalisation) on a square canvas. Everything runs on this Mac: no network.
+Cuts product photos out of their background. The image is cut to the object's edges, with the photo's
+own pixels: never enlarged, only made smaller when its longest side passes --size. With --square, every
+object goes on a square canvas of --size instead, scaled to the same visual weight (equal-area
+normalisation, --area, --margin, --centroid). Everything runs on this Mac: no network.
 
 Exit status: 0 when every image was written (an image that needs a look is still written, and marked
 "review" in the output and in --json), 1 when an image could not be read or written.
@@ -55,6 +57,7 @@ func parse(_ argv: [String]) -> Arguments {
         case "--bg-tolerance": a.options.backgroundTolerance = Float(number(arg))
         case "--shadow-tolerance": a.options.shadowTolerance = Float(number(arg))
         case "--centroid": a.options.centering = .centroid
+        case "--square": a.options.layout = .square
         case "--sku": a.sku = value(arg)
         case "--json": a.json = true
         case "--flatten":

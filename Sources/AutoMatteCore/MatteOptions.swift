@@ -10,10 +10,19 @@ public struct MatteOptions: Codable, Equatable {
         case centroid
     }
 
+    public enum Layout: String, Codable, CaseIterable {
+        /// The object alone, cut to its edges, with the photo's own pixels: never enlarged, only made smaller
+        /// when its longest side passes `canvasSize` (Rui, 12-Dec-2026: «deve retirar o espaço em volta da imagem»).
+        case trimmed
+        /// A square canvas of `canvasSize`, the object scaled to `targetArea` and centred (equal-area normalisation).
+        case square
+    }
+
     /// Share of the canvas the object's alpha should cover (equal-area normalisation).
     public var targetArea: Double = 0.42
-    /// Side of the square output canvas, in pixels.
+    /// Side of the square canvas, in pixels; for a trimmed image, the longest side it may have.
     public var canvasSize: Int = 2048
+    public var layout: Layout = .trimmed
     /// Minimum free margin on every side, as a share of the canvas side.
     public var minMargin: Double = 0.04
     /// ΔE (CIE76) below which a pixel reached from the border counts as background.

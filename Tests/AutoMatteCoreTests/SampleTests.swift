@@ -17,7 +17,9 @@ final class SampleTests: XCTestCase {
             throw XCTSkip("sample \(prefix) not present in \(Self.folder.path)")
         }
         let img = try RasterImage.load(Self.folder.appendingPathComponent(name))
-        let r = try Matte().process(img)
+        var square = MatteOptions()
+        square.layout = .square
+        let r = try Matte(options: square).process(img)
         Check.cornersClear(r)
         Check.areaOnTarget(r)
         Check.noHalo(r)

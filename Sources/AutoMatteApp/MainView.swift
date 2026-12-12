@@ -163,8 +163,9 @@ struct ItemView: View {
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
                     StatusBadge(flags: item.flags)
-                    Text(String(format: NSLocalizedString("area %d %%, scale %.2f", comment: "area and scale"),
-                                Int((item.area * 100).rounded()), item.scale))
+                    // The size in pixels says at once whether the photo is big enough; a scale above 1 is an enlargement.
+                    Text(String(format: NSLocalizedString("%d × %d px, scale %.2f", comment: "size and scale"),
+                                Int(item.result?.size.width ?? 0), Int(item.result?.size.height ?? 0), item.scale))
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     Spacer()
                     Button {

@@ -6,6 +6,7 @@ import SwiftUI
 enum Keys {
     static let area = "targetArea"
     static let size = "canvasSize"
+    static let layout = "layout"
     static let margin = "minMargin"
     static let bgTolerance = "backgroundTolerance"
     static let shadowTolerance = "shadowTolerance"
@@ -26,6 +27,7 @@ enum AppSettings {
         UserDefaults.standard.register(defaults: [
             Keys.area: d.targetArea,
             Keys.size: d.canvasSize,
+            Keys.layout: d.layout.rawValue,
             Keys.margin: d.minMargin,
             Keys.bgTolerance: Double(d.backgroundTolerance),
             Keys.shadowTolerance: Double(d.shadowTolerance),
@@ -40,7 +42,7 @@ enum AppSettings {
     }
 
     static func reset() {
-        for key in [Keys.area, Keys.size, Keys.margin, Keys.bgTolerance, Keys.shadowTolerance, Keys.centroid,
+        for key in [Keys.area, Keys.size, Keys.layout, Keys.margin, Keys.bgTolerance, Keys.shadowTolerance, Keys.centroid,
                     Keys.formats, Keys.flatten, Keys.folder, Keys.autoSave, Keys.pageColor] {
             UserDefaults.standard.removeObject(forKey: key)
         }
@@ -51,6 +53,7 @@ enum AppSettings {
         var o = MatteOptions()
         o.targetArea = u.double(forKey: Keys.area)
         o.canvasSize = u.integer(forKey: Keys.size)
+        o.layout = MatteOptions.Layout(rawValue: u.string(forKey: Keys.layout) ?? "") ?? .trimmed
         o.minMargin = u.double(forKey: Keys.margin)
         o.backgroundTolerance = Float(u.double(forKey: Keys.bgTolerance))
         o.shadowTolerance = Float(u.double(forKey: Keys.shadowTolerance))

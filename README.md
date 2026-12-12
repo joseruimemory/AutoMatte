@@ -3,18 +3,20 @@
 # AutoMatte
 
 A small native Mac app (and a command-line tool) that takes product photos of box sets, slipcases and special
-editions, removes the background and gives every object the **same visual weight**. Drop the photo on the
-window, drag the clean image out.
+editions and removes the background. Drop the photo on the window, drag the clean image out.
 
 Publisher photos of boxed products arrive in every possible framing: some fill the frame, some float small in a sea of
-white, many carry a soft shadow on the floor. Side by side in a shop they look uneven. AutoMatte cuts the object out
-and scales it so that its *area*, not its bounding box, covers a fixed share of a square canvas.
+white, many carry a soft shadow on the floor. AutoMatte cuts the object out and, by default, crops the image to the
+object's edges, with the photo's own pixels: it is never enlarged (that adds no detail), only made smaller when its
+longest side passes the size limit. A shop that places its images by area (the same visual weight for a tall book and
+a wide box set) does that when it shows them. Optionally, AutoMatte puts every object on a square canvas instead,
+scaled so that its *area*, not its bounding box, covers a fixed share of it.
 
 ![Before and after](docs/before-after.png)
 
-*Made-up product photos (top) and what AutoMatte makes of them (bottom), shown on a page colour. The shadows are gone,
-and the three objects now carry the same visual weight. The wide one could not grow to the target area without
-breaking the margin, so it is flagged for review instead of being cropped.*
+*Made-up product photos (top) and what AutoMatte makes of them on the square canvas (bottom), shown on a page colour.
+The shadows are gone, and the three objects now carry the same visual weight. The wide one could not grow to the target
+area without breaking the margin, so it is flagged for review instead of being cropped.*
 
 Everything runs on your Mac with Apple frameworks only (Vision, Core Image, ImageIO, SwiftUI). No network, no
 telemetry, no downloaded models.
@@ -33,19 +35,24 @@ telemetry, no downloaded models.
   automatically; **Save All** (⇧⌘S) saves every finished image, once you have looked at them.
 - Folders can be dropped too: the images inside them join the queue. **Stop** (⌘.) drops the images still waiting.
 - A badge says **Ready** or **Check**. Check means one of these happened:
-  - the object is too wide or too tall to reach the target area inside the minimum margin, so it was scaled less;
+  - on the square canvas, the object is too wide or too tall to reach the target area inside the minimum margin, so it
+    was scaled less;
   - the colour cut and the subject detection disagree by more than 25 % of the area;
   - the object runs off the edge of the original photo;
   - no subject was found, so a shadow on the floor may have stayed.
-- Settings: target area, canvas size, minimum margin, centring, tolerances, output formats, JPEG background colour,
-  output folder, page colour.
+- Under the result: its size in pixels and the scale (above 1 only on the square canvas, where a small photo is
+  enlarged).
+- Settings: shape (cut to the object, or the square canvas), size limit or canvas size, and for the square canvas
+  the target area, minimum margin and centring; tolerances, output formats, JPEG background colour, output folder,
+  page colour.
 
 The interface is in English and European Portuguese.
 
 ## The command-line tool
 
 ```sh
-automatte in1.avif in2.jpg -o out/ --area 0.42 --size 2048 --format png,jpeg
+automatte in1.avif in2.jpg -o out/ --size 2048 --format png,jpeg
+automatte in1.avif in2.jpg -o out/ --square --area 0.42 --size 2048
 automatte 81Hf37YX6ML._SL1500_.jpg.avif --sku 204512 --format jpeg --flatten FFFFFF
 automatte *.avif -o out/ --json
 ```
@@ -53,14 +60,15 @@ automatte *.avif -o out/ --json
 | Option | Default | |
 |---|---|---|
 | `-o`, `--output` | current folder | output folder |
-| `--area` | 0.42 | share of the canvas covered by the object's alpha |
-| `--size` | 2048 | side of the square canvas, in pixels |
-| `--margin` | 0.04 | minimum free margin on each side, as a share of the side |
+| `--size` | 2048 | longest side of the cut-out (never enlarged to it); with `--square`, side of the canvas |
+| `--square` | off | the object on a square canvas, at the same visual weight, instead of cut to its edges |
+| `--area` | 0.42 | with `--square`: share of the canvas covered by the object's alpha |
+| `--margin` | 0.04 | with `--square`: minimum free margin on each side, as a share of the side |
 | `--format` | png | any of `png`, `jpeg`, `avif`, comma separated |
 | `--flatten` | FFFFFF | background colour for JPEG |
 | `--bg-tolerance` | 8 | ΔE below which a pixel reached from the border is background |
 | `--shadow-tolerance` | 40 | how much darker than the background (L\*) a neutral cast shadow can be |
-| `--centroid` | off | centre on the alpha centroid instead of the bounding box |
+| `--centroid` | off | with `--square`: centre on the alpha centroid instead of the bounding box |
 | `--sku` | | name the output after this SKU (single image only) |
 | `--json` | off | machine-readable report |
 
@@ -95,7 +103,10 @@ colour B from the pixels just outside (the background, or the grey of a removed 
 projection `α = (I − B)·(F − B) / |F − B|²`, and the colour is decontaminated, `C = (I − (1 − α)·B) / α`, so there is
 no white fringe when the cut-out sits on a dark page.
 
-**4. Equal-area normalisation.** The image is cropped to the alpha's bounding box and scaled by
+**4. Cropping.** The image is cropped to the alpha's bounding box. By default that is the output, at the photo's own
+size, made smaller only when its longest side passes the limit (2048 px).
+
+**Equal-area normalisation (the square canvas).** The cropped object is scaled by
 
 ```
 k = √(A · N² / Σα)

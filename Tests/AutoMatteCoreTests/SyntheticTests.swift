@@ -9,7 +9,38 @@ final class SyntheticTests: XCTestCase {
     var options: MatteOptions {
         var o = MatteOptions()
         o.canvasSize = 512
+        o.layout = .square
         return o
+    }
+
+    /// A box on white, cut to its edges: no margin, the photo's own pixels (never enlarged).
+    func testTrimmedKeepsThePhotoSizeWithoutMargin() throws {
+        let box = CGRect(x: 150, y: 80, width: 300, height: 260)
+        let img = Draw.image(w, h) { ctx in
+            ctx.setFillColor(Draw.rgb(0.2, 0.4, 0.7))
+            ctx.fill(box)
+        }
+        let r = try Matte(options: MatteOptions(), maskProvider: FakeMask { w, h in Draw.mask(w, h, [box]) }).process(img)
+        XCTAssertEqual(r.scale, 1)
+        XCTAssertEqual(r.image.width, 300, accuracy: 2)
+        XCTAssertEqual(r.image.height, 260, accuracy: 2)
+        XCTAssertGreaterThan(r.area, 0.97, "a rectangle cut to its edges fills its image")
+        XCTAssertFalse(r.flags.contains(.scaleLimited))
+    }
+
+    /// Longer than the limit: made smaller to it, keeping the proportions.
+    func testTrimmedIsOnlyMadeSmaller() throws {
+        let box = CGRect(x: 150, y: 80, width: 300, height: 260)
+        let img = Draw.image(w, h) { ctx in
+            ctx.setFillColor(Draw.rgb(0.2, 0.4, 0.7))
+            ctx.fill(box)
+        }
+        var o = MatteOptions()
+        o.canvasSize = 150
+        let r = try Matte(options: o, maskProvider: FakeMask { w, h in Draw.mask(w, h, [box]) }).process(img)
+        XCTAssertEqual(r.image.width, 150)
+        XCTAssertEqual(r.image.height, 130, accuracy: 2)
+        XCTAssertEqual(r.scale, 0.5, accuracy: 0.01)
     }
 
     /// A near-white, neutral box (like a silver slipcase) with a neutral cast shadow under it.

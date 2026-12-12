@@ -11,7 +11,7 @@ public struct MatteResult {
     }
 
     public enum Flag: String, Codable, CaseIterable, Comparable {
-        /// The object would not fit with the minimum margin, so it was scaled less than the target area asks.
+        /// Square canvas only: the object would not fit with the minimum margin, so it was scaled less than the target area asks.
         case scaleLimited
         /// The colour mask and the subject mask disagree by more than 25 % of the area.
         case masksDisagree
@@ -23,12 +23,12 @@ public struct MatteResult {
         public static func < (a: Flag, b: Flag) -> Bool { a.rawValue < b.rawValue }
     }
 
-    /// The square canvas, straight alpha.
+    /// The cut-out, trimmed to the object or on the square canvas, straight alpha.
     public let image: RasterImage
     public let mode: Mode
     /// The detected background colour (sRGB, 0...1).
     public let background: SIMD3<Float>
-    /// Σα / N² of the canvas.
+    /// Σα over the image's pixels.
     public let area: Double
     /// Scale applied to the original pixels.
     public let scale: Double
@@ -130,17 +130,23 @@ public struct Matte {
         }
         if Double(edgeOn) / Double(edge) > 0.30 { flags.insert(.touchesEdge) }
 
-        // 4. Crop, scale to the target area and centre.
+        // 4. Crop to the object's edges, or scale it to the target area and centre it on the square canvas.
         guard let box = Normalizer.boundingBox(alpha, width: w, height: h) else { throw MatteError.nothingFound }
-        let placed = Normalizer.place(cut: cut, box: box, options: o)
-        if placed.limited { flags.insert(.scaleLimited) }
+        let image: RasterImage, scale: Double
+        switch o.layout {
+        case .trimmed:
+            (image, scale) = Normalizer.trim(cut: cut, box: box, maxSide: o.canvasSize)
+        case .square:
+            let placed = Normalizer.place(cut: cut, box: box, options: o)
+            if placed.limited { flags.insert(.scaleLimited) }
+            (image, scale) = (placed.image, placed.scale)
+        }
 
-        var canvasArea: Double = 0
-        for i in 0..<placed.image.count { canvasArea += Double(placed.image.alpha(i)) }
-        let side = Double(o.canvasSize)
+        var covered: Double = 0
+        for i in 0..<image.count { covered += Double(image.alpha(i)) }
 
-        return MatteResult(image: placed.image, mode: uniform ? .uniform : .subject, background: ring.color,
-                           area: canvasArea / (side * side), scale: placed.scale, flags: flags,
+        return MatteResult(image: image, mode: uniform ? .uniform : .subject, background: ring.color,
+                           area: covered / Double(image.count), scale: scale, flags: flags,
                            sourceAlpha: alpha, sourceWidth: w, sourceHeight: h)
     }
 }

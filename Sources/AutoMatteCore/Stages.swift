@@ -254,6 +254,31 @@ enum Normalizer {
         return x1 < 0 ? nil : Box(x0: x0, y0: y0, x1: x1, y1: y1)
     }
 
+    /// Crops to the box and keeps the photo's own pixels: never enlarged (that adds no detail), only made smaller
+    /// when the longest side passes `maxSide`.
+    static func trim(cut: RasterImage, box: Box, maxSide: Int) -> (image: RasterImage, scale: Double) {
+        let row = box.width * 4
+        var crop = [Float](repeating: 0, count: box.height * row)
+        for y in box.y0...box.y1 {
+            let from = (y * cut.width + box.x0) * 4, to = (y - box.y0) * row
+            crop[to..<(to + row)] = cut.pixels[from..<(from + row)]
+        }
+        let cropped = RasterImage(width: box.width, height: box.height, pixels: crop)
+        let longest = max(box.width, box.height)
+        guard longest > maxSide else { return (cropped, 1) }
+        let k = Double(maxSide) / Double(longest)
+        let dw = max(1, Int((Double(box.width) * k).rounded())), dh = max(1, Int((Double(box.height) * k).rounded()))
+        guard let cg = cropped.makeCGImage(),
+              let ctx = CGContext(data: nil, width: dw, height: dh, bitsPerComponent: 8, bytesPerRow: dw * 4,
+                                  space: RasterImage.sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return (cropped, 1)
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: dw, height: dh))
+        guard let out = ctx.makeImage(), let raster = try? RasterImage(cgImage: out) else { return (cropped, 1) }
+        return (raster, k)
+    }
+
     /// Crops to the box, scales so that Σα covers `targetArea` of the canvas (k = √(A·N²/Σα)), and centres.
     /// If that scale would break the minimum margin, the scale is capped and `limited` is set.
     static func place(cut: RasterImage, box: Box, options o: MatteOptions) -> (image: RasterImage, scale: Double, limited: Bool) {

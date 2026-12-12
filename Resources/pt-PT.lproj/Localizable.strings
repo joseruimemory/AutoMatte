@@ -5,7 +5,7 @@
 "Drop images here" = "Larga aqui as imagens";
 "The background goes, and every object comes out with the same visual weight." = "O fundo sai, e cada objecto fica com o mesmo peso visual.";
 "Drag the result out" = "Arrasta o resultado para fora";
-"area %d %%, scale %.2f" = "área %d %%, escala %.2f";
+"%d × %d px, scale %.2f" = "%d × %d px, escala %.2f";
 "Hold to see the original" = "Carrega para ver o original";
 "SKU" = "SKU";
 "Saved" = "Gravado";
@@ -25,6 +25,10 @@
 "Size" = "Tamanho";
 "Object area" = "Área do objecto";
 "Canvas" = "Tela";
+"Shape" = "Forma";
+"Cut to the object" = "Recortada pelo objecto";
+"Square canvas" = "Tela quadrada";
+"Longest side, at most" = "Lado maior, no máximo";
 "Minimum margin" = "Margem mínima";
 "Centre on" = "Centrar pelo";
 "Bounding box" = "Rectângulo envolvente";
