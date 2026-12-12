@@ -6,3 +6,5 @@
 DerivedData/
 .DS_Store
 xcuserdata/
+.claude/
+CLAUDE.md
