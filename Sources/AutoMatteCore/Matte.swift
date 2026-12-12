@@ -78,13 +78,33 @@ public struct Matte {
         let uniform = ring.share >= o.uniformShare
 
         // 2. The subject mask.
-        let subject: [Float]? = try source.makeCGImage().flatMap { try maskProvider.mask(for: $0) }
+        let photo = source.makeCGImage()
+        var subject: [Float]? = try photo.flatMap { try maskProvider.mask(for: $0) }
 
         var flags = Set<MatteResult.Flag>()
         var cut = source
         if uniform {
             let bgLab = ColorMath.lab(ring.color)
             var fg = FloodFill.foreground(lab: lab, width: w, height: h, background: bgLab, tolerance: o.backgroundTolerance)
+            // The subject mask found a piece of the product (a figure in its cover art), not the product: it covers
+            // less than half of what the colour cut kept. The coarse object mask, which sees the whole box, joins it.
+            if let s = subject, let photo {
+                let colourArea = Float(fg.reduce(0) { $0 + ($1 ? 1 : 0) })
+                if s.reduce(0, +) < 0.5 * colourArea, let whole = try maskProvider.objectMask(for: photo) {
+                    subject = zip(s, whole).map { max($0, $1) }
+                }
+            }
+            // The flat faces of the box: what the flood took from inside one (white clouds that run into the white
+            // background at the box's edge) comes back, and nothing inside one is taken for a shadow. Only a face
+            // the colour cut already mostly kept: one that is mostly background is not the product's.
+            if let photo {
+                for quad in try maskProvider.faces(for: photo) {
+                    let inside = Faces.pixels(inside: quad, width: w, height: h, inset: 2)
+                    guard !inside.isEmpty, Float(inside.filter { fg[$0] }.count) >= 0.8 * Float(inside.count) else { continue }
+                    for i in inside { fg[i] = true }
+                    if subject != nil { for i in inside { subject![i] = 1 } }
+                }
+            }
             let shadow = Shadow.connectedCandidates(lab: lab, foreground: fg, width: w, height: h, background: bgLab,
                                                     maxChroma: o.shadowMaxChroma, tolerance: o.shadowTolerance)
             var removed = [Bool](repeating: false, count: n)

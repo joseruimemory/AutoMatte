@@ -325,3 +325,33 @@ enum Normalizer {
         return (raster, k, limited)
     }
 }
+
+enum Faces {
+    /// The pixels whose centre lies inside the convex quadrilateral `q` (any winding), moved `inset` pixels in from
+    /// its edges so that a face's outline never takes a sliver of the background with it.
+    static func pixels(inside q: [CGPoint], width w: Int, height h: Int, inset: Double) -> [Int] {
+        guard q.count == 4 else { return [] }
+        let cx = q.map(\.x).reduce(0, +) / 4, cy = q.map(\.y).reduce(0, +) / 4
+        let p = q.map { pt -> CGPoint in
+            let dx = pt.x - cx, dy = pt.y - cy, d = max(1, (dx * dx + dy * dy).squareRoot())
+            return CGPoint(x: pt.x - dx / d * inset, y: pt.y - dy / d * inset)
+        }
+        let x0 = max(0, Int(p.map(\.x).min()!)), x1 = min(w - 1, Int(p.map(\.x).max()!.rounded(.up)))
+        let y0 = max(0, Int(p.map(\.y).min()!)), y1 = min(h - 1, Int(p.map(\.y).max()!.rounded(.up)))
+        guard x0 <= x1, y0 <= y1 else { return [] }
+        var out: [Int] = []
+        for y in y0...y1 {
+            for x in x0...x1 {
+                let c = CGPoint(x: Double(x) + 0.5, y: Double(y) + 0.5)
+                var pos = false, neg = false
+                for k in 0..<4 {
+                    let a = p[k], b = p[(k + 1) % 4]
+                    let cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+                    if cross > 0 { pos = true } else if cross < 0 { neg = true }
+                }
+                if !(pos && neg) { out.append(y * w + x) }
+            }
+        }
+        return out
+    }
+}

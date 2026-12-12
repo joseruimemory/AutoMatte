@@ -28,9 +28,9 @@ public struct MatteOptions: Codable, Equatable {
     /// ΔE (CIE76) below which a pixel reached from the border counts as background.
     public var backgroundTolerance: Float = 8
     /// How much darker than the background (in L*) a neutral pixel may be and still count as cast shadow.
-    public var shadowTolerance: Float = 40
+    public var shadowTolerance: Float = 60
     /// Neutral means a chroma (C*ab) below this. Saturated colours are never treated as shadow.
-    public var shadowMaxChroma: Float = 8
+    public var shadowMaxChroma: Float = 14
     /// The outer ring counts as a uniform background when this share of it is within `ringTolerance` of one colour.
     public var uniformShare: Float = 0.95
     /// ΔE used when classifying the outer ring.

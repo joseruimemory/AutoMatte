@@ -13,6 +13,31 @@ final class SyntheticTests: XCTestCase {
         return o
     }
 
+    /// A box whose cover art runs white into the white background at its edge (199200: clouds), with the subject
+    /// mask on a figure in the art: the box's face, found as a rectangle, keeps the white that the flood took.
+    func testAFaceKeepsTheWhiteThatRunsIntoTheBackground() throws {
+        struct Provider: ForegroundMaskProvider {
+            let figure: CGRect, box: CGRect
+            func mask(for image: CGImage) throws -> [Float]? { Draw.mask(image.width, image.height, [figure]) }
+            func faces(for image: CGImage) throws -> [[CGPoint]] {
+                [[CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.maxX, y: box.minY),
+                  CGPoint(x: box.maxX, y: box.maxY), CGPoint(x: box.minX, y: box.maxY)]]
+            }
+        }
+        let box = CGRect(x: 150, y: 80, width: 300, height: 260)
+        let cloud = CGRect(x: 150, y: 150, width: 60, height: 100)
+        let img = Draw.image(w, h) { ctx in
+            ctx.setFillColor(Draw.rgb(0.2, 0.4, 0.7))
+            ctx.fill(box)
+            ctx.setFillColor(Draw.rgb(0.985, 0.985, 0.98))   // almost the background's white, on the box's edge
+            ctx.fill(cloud)
+        }
+        let figure = CGRect(x: 300, y: 150, width: 60, height: 80)
+        let r = try Matte(options: options, maskProvider: Provider(figure: figure, box: box)).process(img)
+        let white = (160..<240).flatMap { y in (156..<205).map { y * self.w + $0 } }
+        XCTAssertGreaterThan(Check.opaqueShare(r, white), 0.99, "the white at the box's edge stays")
+    }
+
     /// A box on white, cut to its edges: no margin, the photo's own pixels (never enlarged).
     func testTrimmedKeepsThePhotoSizeWithoutMargin() throws {
         let box = CGRect(x: 150, y: 80, width: 300, height: 260)

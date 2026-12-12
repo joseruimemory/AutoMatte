@@ -4,7 +4,7 @@ import Foundation
 let usage = """
 usage: automatte <image>... [-o <dir>] [--size 2048] [--square] [--area 0.42] [--margin 0.04]
                  [--format png,jpeg,avif] [--flatten FFFFFF] [--bg-tolerance 8]
-                 [--shadow-tolerance 40] [--centroid] [--sku <sku>] [--json]
+                 [--shadow-tolerance 60] [--centroid] [--sku <sku>] [--json]
 
 Cuts product photos out of their background. The image is cut to the object's edges, with the photo's
 own pixels: never enlarged, only made smaller when its longest side passes --size. With --square, every

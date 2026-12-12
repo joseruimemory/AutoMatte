@@ -71,7 +71,7 @@ automatte *.avif -o out/ --json
 | `--format` | png | any of `png`, `jpeg`, `avif`, comma separated |
 | `--flatten` | FFFFFF | background colour for JPEG |
 | `--bg-tolerance` | 8 | ΔE below which a pixel reached from the border is background |
-| `--shadow-tolerance` | 40 | how much darker than the background (L\*) a neutral cast shadow can be |
+| `--shadow-tolerance` | 60 | how much darker than the background (L\*) a cast shadow can be (it may be slightly tinted, chroma below 14) |
 | `--centroid` | off | with `--square`: centre on the alpha centroid instead of the bounding box |
 | `--sku` | | name the output after this SKU (single image only) |
 | `--json` | off | machine-readable report |
@@ -92,10 +92,16 @@ colour (almost always white), the background is *uniform*. Otherwise the subject
   within ΔE 8 of the background colour. White *inside* the object stays, because the walk never gets there, and a
   saturated band at the base of a box stays, because it is not background-coloured. This is where Vision alone
   fails: it tends to eat patterned bands at the base of box sets.
-- **Shadow candidates** (`S`): pixels the flood kept that are neutral (low chroma), darker than the background but
-  not by more than the shadow tolerance, and connected to the background.
+- **Shadow candidates** (`S`): pixels the flood kept that are neutral or slightly tinted (chroma below 14: studio
+  shadows are often a little blue), darker than the background but not by more than the shadow tolerance, and
+  connected to the background.
 - **Subject mask** (`M_vision`): Apple's on-device subject lifting (`VNGenerateForegroundInstanceMaskRequest`), all
-  instances merged.
+  instances merged. When it covers less than half of what the flood kept, it found a figure in the cover art rather
+  than the box, and the coarse objectness saliency (`VNGenerateObjectnessBasedSaliencyImageRequest`, holes filled)
+  joins it.
+- **Faces**: rectangles found with full confidence (`VNDetectRectanglesRequest`), a box's front and spine. A face the
+  flood mostly kept is filled in, and counts as subject: cover art that runs white into the white background at the
+  box's edge (clouds, snow) stays.
 - **Final mask** = `M_flood − (S ∩ ¬M_vision)`, plus the parts of the subject mask's confident core that touch it.
   A grey cast shadow goes, because it is neutral and Vision says it is background. A silver slipcase stays: it is
   neutral too, but Vision says it is the object. An almost-white top face, which the colour flood takes for
