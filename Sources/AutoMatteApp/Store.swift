@@ -36,6 +36,10 @@ final class Store: ObservableObject {
     @Published var items: [Item] = []
     @Published var selection: UUID?
     private var running = false
+    /// Follows `running` once the queue has moved on, so the Dock does not blink between two pictures.
+    private var dockShowsWork = false {
+        didSet { if dockShowsWork != oldValue { DockIcon.show(working: dockShowsWork) } }
+    }
 
     var selected: Item? { items.first { $0.id == selection } ?? items.last }
 
@@ -66,6 +70,7 @@ final class Store: ObservableObject {
 
     /// One image at a time, off the main thread.
     private func runQueue() {
+        defer { dockShowsWork = running }
         guard !running, let index = items.firstIndex(where: { if case .queued = $0.state { return true } else { return false } }) else { return }
         running = true
         items[index].state = .working

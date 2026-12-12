@@ -13,7 +13,13 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp -f "$BIN/AutoMatteApp" "$APP/Contents/MacOS/AutoMatte"
 cp -f Resources/Info.plist "$APP/Contents/Info.plist"
 cp -Rf Resources/en.lproj Resources/pt-PT.lproj "$APP/Contents/Resources/"
-[ -f Resources/AppIcon.icns ] && cp -f Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# The icon: the Icon Composer file (light and dark) goes into Assets.car; the .icns stays for macOS 14 and 15.
+xcrun actool Resources/Icons/AppIcon.icon --compile "$APP/Contents/Resources" --platform macosx \
+  --minimum-deployment-target 14.0 --app-icon AppIcon \
+  --output-partial-info-plist "$(mktemp -d)/partial.plist" >/dev/null
+cp -f Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# The open aperture, shown in the Dock while pictures are being cut out.
+cp -f Resources/Icons/AppIconOpen_Light.png Resources/Icons/AppIconOpen_Dark.png "$APP/Contents/Resources/"
 codesign --force --sign - --timestamp=none "$APP" >/dev/null
 
 cp -f "$BIN/automatte" build/automatte
