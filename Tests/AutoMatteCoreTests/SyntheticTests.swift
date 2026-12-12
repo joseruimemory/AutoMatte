@@ -1,0 +1,145 @@
+import CoreGraphics
+import XCTest
+@testable import AutoMatteCore
+
+/// The four hard cases of the reference photos, drawn from scratch so the public repository needs no
+/// third-party images. The subject mask is injected, standing in for what Vision does on the real photos.
+final class SyntheticTests: XCTestCase {
+    let w = 600, h = 450
+    var options: MatteOptions {
+        var o = MatteOptions()
+        o.canvasSize = 512
+        return o
+    }
+
+    /// A near-white, neutral box (like a silver slipcase) with a neutral cast shadow under it.
+    /// The box is kept because the subject mask says so; the shadow goes because it does not.
+    func testSilverBoxKeepsItsFaceAndLosesItsShadow() throws {
+        let box = CGRect(x: 150, y: 80, width: 300, height: 260)
+        let img = Draw.image(w, h) { ctx in
+            ctx.setFillColor(Draw.rgb(0.80, 0.80, 0.80))                 // the shadow on the floor
+            ctx.fillEllipse(in: CGRect(x: 120, y: 320, width: 380, height: 50))
+            ctx.setFillColor(Draw.rgb(0.90, 0.90, 0.905))               // the silver face
+            ctx.fill(box)
+            ctx.setFillColor(Draw.rgb(0.2, 0.2, 0.2))                   // some print on it
+            ctx.fill(CGRect(x: 200, y: 120, width: 40, height: 180))
+        }
+        let matte = Matte(options: options, maskProvider: FakeMask { w, h in Draw.mask(w, h, [box]) })
+        let r = try matte.process(img)
+        XCTAssertEqual(r.mode, .uniform)
+        let face = (100..<320).flatMap { y in (170..<430).map { y * self.w + $0 } }
+        XCTAssertGreaterThan(Check.opaqueShare(r, face), 0.999, "the silver face must stay")
+        let shadow = (346..<366).flatMap { y in (140..<480).map { y * self.w + $0 } }
+        XCTAssertEqual(shadow.filter { r.sourceAlpha[$0] > 0 }.count, 0, "the shadow must go")
+        Check.cornersClear(r)
+        Check.areaOnTarget(r)
+        Check.noHalo(r)
+        XCTAssertFalse(r.needsReview, "\(r.flags)")
+    }
+
+    /// A box whose saturated band at the base is missing from the subject mask (what Vision does to the One
+    /// Piece box set). The band is not neutral, so it is never a shadow candidate, and it stays.
+    func testSaturatedBandStaysWhenTheSubjectMaskEatsIt() throws {
+        let box = CGRect(x: 100, y: 60, width: 400, height: 300)
+        let band = CGRect(x: 100, y: 320, width: 400, height: 40)
+        let img = Draw.image(w, h) { ctx in
+            ctx.setFillColor(Draw.rgb(0.55, 0.40, 0.30))
+            ctx.fill(box)
+            ctx.setFillColor(Draw.rgb(0.45, 0.10, 0.45))                 // the purple band
+            ctx.fill(band)
+        }
+        let eaten = CGRect(x: 100, y: 60, width: 400, height: 260)
+        let r = try Matte(options: options, maskProvider: FakeMask { w, h in Draw.mask(w, h, [eaten]) }).process(img)
+        let bandPixels = (325..<355).flatMap { y in (105..<495).map { y * self.w + $0 } }
+        XCTAssertGreaterThan(Check.opaqueShare(r, bandPixels), 0.999, "the band must stay")
+        Check.cornersClear(r)
+        Check.areaOnTarget(r)
+        Check.noHalo(r)
+    }
+
+    /// Without a subject the shadow cannot be told from a grey object: nothing is subtracted, and the image is
+    /// flagged for review instead of silently losing a neutral object.
+    func testNoSubjectKeepsNeutralsAndAsksForReview() throws {
+        let box = CGRect(x: 150, y: 80, width: 300, height: 260)
+        let img = Draw.image(w, h) { ctx in
+            ctx.setFillColor(Draw.rgb(0.85, 0.85, 0.85))
+            ctx.fill(box)
+        }
+        let r = try Matte(options: options, maskProvider: FakeMask { _, _ in nil }).process(img)
+        XCTAssertTrue(r.flags.contains(.noSubject))
+        let face = (100..<320).flatMap { y in (170..<430).map { y * self.w + $0 } }
+        XCTAssertGreaterThan(Check.opaqueShare(r, face), 0.999)
+    }
+
+    /// Several separate pieces are one object for the normalisation, and a very wide object that cannot reach the
+    /// target area inside the margin is capped and flagged, not failed.
+    func testWideObjectIsCappedAndFlagged() throws {
+        let pieces = [CGRect(x: 20, y: 180, width: 170, height: 90), CGRect(x: 215, y: 170, width: 170, height: 100),
+                      CGRect(x: 410, y: 180, width: 170, height: 90)]
+        let img = Draw.image(w, h) { ctx in
+            ctx.setFillColor(Draw.rgb(0.2, 0.3, 0.6))
+            pieces.forEach { ctx.fill($0) }
+        }
+        let r = try Matte(options: options, maskProvider: FakeMask { w, h in Draw.mask(w, h, pieces) }).process(img)
+        XCTAssertTrue(r.flags.contains(.scaleLimited))
+        Check.cornersClear(r)
+        Check.areaOnTarget(r)
+        // The object spans the canvas minus the two margins.
+        let o = options
+        var x0 = o.canvasSize, x1 = -1
+        for y in 0..<o.canvasSize {
+            for x in 0..<o.canvasSize where r.image.alpha(y * o.canvasSize + x) > 0.5 { x0 = min(x0, x); x1 = max(x1, x) }
+        }
+        let room = Double(o.canvasSize) * (1 - 2 * o.minMargin)
+        XCTAssertEqual(Double(x1 - x0 + 1), room, accuracy: 3)
+    }
+
+    /// A busy background goes to the subject mask alone.
+    func testBusyBackgroundUsesTheSubjectMask() throws {
+        let box = CGRect(x: 200, y: 120, width: 200, height: 200)
+        let img = Draw.image(w, h) { ctx in
+            for i in 0..<30 {
+                ctx.setFillColor(Draw.rgb(CGFloat(i % 5) / 5, CGFloat(i % 3) / 3, CGFloat(i % 7) / 7))
+                ctx.fill(CGRect(x: i * 20, y: 0, width: 20, height: self.h))
+            }
+            ctx.setFillColor(Draw.rgb(0.9, 0.1, 0.1))
+            ctx.fill(box)
+        }
+        let r = try Matte(options: options, maskProvider: FakeMask { w, h in Draw.mask(w, h, [box]) }).process(img)
+        XCTAssertEqual(r.mode, .subject)
+        Check.cornersClear(r)
+        Check.areaOnTarget(r)
+    }
+
+    func testBusyBackgroundWithoutSubjectFails() {
+        let img = Draw.image(w, h) { ctx in
+            for i in 0..<30 {
+                ctx.setFillColor(Draw.rgb(CGFloat(i % 5) / 5, CGFloat(i % 3) / 3, 0.5))
+                ctx.fill(CGRect(x: i * 20, y: 0, width: 20, height: self.h))
+            }
+        }
+        XCTAssertThrowsError(try Matte(options: options, maskProvider: FakeMask { _, _ in nil }).process(img))
+    }
+}
+
+final class NamingTests: XCTestCase {
+    func testSkuAtTheStartOfTheName() {
+        XCTAssertEqual(OutputNaming.sku(in: "205065.jpg.avif"), "205065")
+        XCTAssertEqual(OutputNaming.sku(in: "205065_capa.png"), "205065")
+        XCTAssertNil(OutputNaming.sku(in: "2050651.jpg"))
+        XCTAssertNil(OutputNaming.sku(in: "81Hf37YX6ML._SL1500_.jpg.avif"))
+    }
+
+    func testOutputName() {
+        let amazon = URL(fileURLWithPath: "/x/81Hf37YX6ML._SL1500_.jpg.avif")
+        XCTAssertEqual(OutputNaming.outputName(for: amazon, format: .png), "81Hf37YX6ML.png")
+        XCTAssertEqual(OutputNaming.outputName(for: amazon, sku: " 204512 ", format: .jpeg), "204512.jpg")
+        XCTAssertEqual(OutputNaming.outputName(for: URL(fileURLWithPath: "/x/205065.jpg.avif"), format: .jpeg), "205065.jpg")
+    }
+
+    func testOptionsAreValidated() {
+        var o = MatteOptions()
+        o.targetArea = 1.2
+        XCTAssertThrowsError(try o.validated())
+    }
+}
