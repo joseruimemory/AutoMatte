@@ -98,7 +98,6 @@ struct ItemView: View {
     /// 0: all photo, 1: all cut-out.
     @State private var sweep: CGFloat = 0
     @State private var showBefore = false
-    @State private var sku = ""
 
     var body: some View {
         VStack(spacing: 10) {
@@ -115,7 +114,7 @@ struct ItemView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 14)
         }
-        .onAppear { sku = item.sku; if item.isDone { sweep = 1 } }
+        .onAppear { if item.isDone { sweep = 1 } }
         .onChange(of: item.isDone) { _, done in
             guard done else { return }
             withAnimation(.easeInOut(duration: 0.9)) { sweep = 1 }
@@ -178,10 +177,12 @@ struct ItemView: View {
                 }
                 HStack(spacing: 8) {
                     if !item.hasSkuInName {
-                        TextField("SKU", text: $sku)
+                        // Kept in the store as it is typed: it survives moving to another picture and back,
+                        // and the file name beside it follows each key.
+                        TextField("SKU", text: Binding(get: { item.sku }, set: { store.setSku($0, for: item.id) }))
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 110)
-                            .onSubmit { saveWithSku() }
+                            .onSubmit { store.save(item.id) }
                     }
                     Text(item.files.first?.lastPathComponent ?? "")
                         .font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
@@ -191,20 +192,14 @@ struct ItemView: View {
                             .buttonStyle(.borderless).foregroundStyle(.green)
                             .help("Show in Finder")
                     }
-                    Button("Save") { saveWithSku() }
+                    Button("Save") { store.save(item.id) }
                         .keyboardShortcut("s", modifiers: .command)
                 }
             }
         }
     }
 
-    private func saveWithSku() {
-        if !item.hasSkuInName { store.setSku(sku, for: item.id) }
-        store.save(item.id)
-    }
-
     private func provider() -> NSItemProvider {
-        if !item.hasSkuInName && sku != item.sku { store.setSku(sku, for: item.id) }
         let current = store.items.first { $0.id == item.id }?.files.first
         return current.flatMap { NSItemProvider(contentsOf: $0) } ?? NSItemProvider()
     }

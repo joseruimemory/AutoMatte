@@ -30,8 +30,8 @@ enum AppSettings {
             Keys.bgTolerance: Double(d.backgroundTolerance),
             Keys.shadowTolerance: Double(d.shadowTolerance),
             Keys.centroid: false,
-            // JPEG by default: it is what most shop and web pipelines take. PNG keeps the transparency.
-            Keys.formats: OutputFormat.jpeg.rawValue,
+            // PNG by default: the point of the app is a transparent background (Rui, 12-Dec-2026).
+            Keys.formats: OutputFormat.png.rawValue,
             Keys.flatten: "FFFFFF",
             Keys.folder: defaultFolder.path,
             Keys.autoSave: true,
@@ -61,7 +61,7 @@ enum AppSettings {
     static var formats: [OutputFormat] {
         let raw = (UserDefaults.standard.string(forKey: Keys.formats) ?? "").split(separator: ",").map(String.init)
         let chosen = OutputFormat.available.filter { raw.contains($0.rawValue) }
-        return chosen.isEmpty ? [.jpeg] : chosen
+        return chosen.isEmpty ? [.png] : chosen
     }
 
     static var flatten: SIMD3<Float> { Hex.rgb(UserDefaults.standard.string(forKey: Keys.flatten)) ?? SIMD3(1, 1, 1) }

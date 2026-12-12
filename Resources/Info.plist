@@ -47,6 +47,7 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>public.image</string>
+				<string>public.folder</string>
 			</array>
 		</dict>
 	</array>

@@ -3,7 +3,7 @@ import Foundation
 
 let usage = """
 usage: automatte <image>... [-o <dir>] [--area 0.42] [--size 2048] [--margin 0.04]
-                 [--format jpeg,png,avif] [--flatten FFFFFF] [--bg-tolerance 8]
+                 [--format png,jpeg,avif] [--flatten FFFFFF] [--bg-tolerance 8]
                  [--shadow-tolerance 40] [--centroid] [--sku <sku>] [--json]
 
 Cuts product photos out of their background and scales every object to the same visual weight
@@ -17,7 +17,7 @@ struct Arguments {
     var inputs: [URL] = []
     var outputDir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     var options = MatteOptions()
-    var formats: [OutputFormat] = [.jpeg]
+    var formats: [OutputFormat] = [.png]
     var flatten = SIMD3<Float>(1, 1, 1)
     var sku: String?
     var json = false
@@ -63,7 +63,7 @@ func parse(_ argv: [String]) -> Arguments {
         case "--format":
             let list = value(arg).lowercased().split(separator: ",").map { $0 == "jpg" ? "jpeg" : String($0) }
             a.formats = list.map {
-                guard let f = OutputFormat(rawValue: $0) else { fail("unknown format \($0) (jpeg, png, avif)") }
+                guard let f = OutputFormat(rawValue: $0) else { fail("unknown format \($0) (png, jpeg, avif)") }
                 guard OutputFormat.available.contains(f) else { fail("this Mac cannot write \($0)") }
                 return f
             }

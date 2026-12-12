@@ -36,21 +36,14 @@ final class Store: ObservableObject {
     @Published var items: [Item] = []
     @Published var selection: UUID?
     private var running = false
-    /// Follows `running` once the queue has moved on, so the Dock does not blink between two pictures.
-    private var dockShowsWork = false {
-        didSet { if dockShowsWork != oldValue { DockIcon.show(working: dockShowsWork) } }
-    }
 
     var selected: Item? { items.first { $0.id == selection } ?? items.last }
 
     static let workRoot = FileManager.default.temporaryDirectory.appendingPathComponent("AutoMatte", isDirectory: true)
 
-    /// Image files only; folders and anything else are ignored.
+    /// Image files, and the images inside dropped folders (subfolders included, hidden files left out).
     func add(_ urls: [URL]) {
-        let images = urls.filter { url in
-            guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
-            return type.conforms(to: .image)
-        }
+        let images = urls.flatMap(Self.images(in:))
         guard !images.isEmpty else { return }
         for url in images {
             var item = Item(source: url)
@@ -61,16 +54,33 @@ final class Store: ObservableObject {
         runQueue()
     }
 
+    static func images(in url: URL) -> [URL] {
+        func isImage(_ u: URL) -> Bool { UTType(filenameExtension: u.pathExtension)?.conforms(to: .image) ?? false }
+        guard (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { return isImage(url) ? [url] : [] }
+        let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isRegularFileKey],
+                                                    options: [.skipsHiddenFiles, .skipsPackageDescendants])
+        let files = (walker?.allObjects as? [URL] ?? []).filter(isImage)
+        return files.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+    }
+
+    /// Empties the window, also while a picture is being cut out: its result is simply dropped when it arrives.
     func clear() {
-        guard !running else { return }
         items.removeAll()
         selection = nil
-        try? FileManager.default.removeItem(at: Self.workRoot)
+        if !running { try? FileManager.default.removeItem(at: Self.workRoot) }
     }
+
+    /// Stops the queue: the pictures still waiting go; the one being cut out finishes, and the finished ones stay.
+    func stop() {
+        items.removeAll { if case .queued = $0.state { return true } else { return false } }
+        if let selection, !items.contains(where: { $0.id == selection }) { self.selection = items.last?.id }
+    }
+
+    var hasQueued: Bool { items.contains { if case .queued = $0.state { return true } else { return false } } }
+    var hasUnsaved: Bool { items.contains { $0.isDone && $0.savedTo == nil } }
 
     /// One image at a time, off the main thread.
     private func runQueue() {
-        defer { dockShowsWork = running }
         guard !running, let index = items.firstIndex(where: { if case .queued = $0.state { return true } else { return false } }) else { return }
         running = true
         items[index].state = .working
@@ -115,7 +125,7 @@ final class Store: ObservableObject {
         runQueue()
     }
 
-    /// Renames the outputs after the SKU typed for this item.
+    /// Keeps the SKU as it is typed, and renames the outputs after it (a file that cannot be renamed keeps its name).
     func setSku(_ sku: String, for id: UUID) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
         items[i].sku = sku
@@ -123,9 +133,14 @@ final class Store: ObservableObject {
         items[i].files = items[i].files.map { url in
             let format = OutputFormat.allCases.first { $0.fileExtension == url.pathExtension } ?? .png
             let renamed = url.deletingLastPathComponent().appendingPathComponent(OutputNaming.outputName(for: source, sku: sku, format: format))
-            if renamed != url { try? FileManager.default.moveItem(at: url, to: renamed) }
-            return renamed
+            guard renamed != url else { return url }
+            do { try FileManager.default.moveItem(at: url, to: renamed); return renamed } catch { return url }
         }
+    }
+
+    /// Saves every finished picture not saved yet, the ones marked Check included: the user has looked at them.
+    func saveAll() {
+        for item in items where item.isDone && item.savedTo == nil { save(item.id) }
     }
 
     /// Copies the outputs into the output folder, replacing files of the same name.
