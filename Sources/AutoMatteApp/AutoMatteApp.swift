@@ -16,17 +16,38 @@ struct AutoMatteApp: App {
         Window("AutoMatte", id: "main") {
             MainView()
                 .environmentObject(store)
+                .onAppear {
+                    delegate.styleMainWindow()
+                }
         }
-        .windowResizability(.contentMinSize)
-        .defaultSize(width: 440, height: 540)
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Open…") { open() }.keyboardShortcut("o")
-                Button("Save All") { store.saveAll() }.keyboardShortcut("s", modifiers: [.command, .shift])
+                Button("Ray Gun in the Finder") { DesktopGun.shared.toggle() }
+                    .keyboardShortcut("z", modifiers: [.command, .option])
+                Button("Open…") { store.openFilePicker() }
+                    .keyboardShortcut("o")
+                Button("Save All") { store.saveAll() }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
                     .disabled(!store.hasUnsaved)
-                Button("Stop") { store.stop() }.keyboardShortcut(".", modifiers: .command)
+                Button("Stop") { store.stop() }
+                    .keyboardShortcut(".", modifiers: .command)
                     .disabled(!store.hasQueued)
-                Button("Clear") { store.clear() }.keyboardShortcut(.delete, modifiers: .command)
+                Button("Clear") { store.clear() }
+                    .keyboardShortcut(.delete, modifiers: .command)
+            }
+
+            CommandGroup(after: .pasteboard) {
+                Button("Colar Foto") { store.pasteFromClipboard() }
+                    .keyboardShortcut("v", modifiers: .command)
+            }
+
+            CommandMenu("Dev") {
+                Button(AMGridDebug.shared.isVisible ? "Esconder Grelha (DIN A6 · C1–C4)" : "Mostrar Grelha (DIN A6 · C1–C4)") {
+                    AMGridDebug.shared.isVisible.toggle()
+                }
+                .keyboardShortcut("g", modifiers: [.command, .option])
             }
         }
         Settings {
@@ -36,14 +57,6 @@ struct AutoMatteApp: App {
         MenuBarExtra("AutoMatte", systemImage: "scope") {
             GunMenu()
         }
-    }
-
-    private func open() {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = true
-        panel.allowedContentTypes = [.image, .folder]
-        if panel.runModal() == .OK { store.add(panel.urls) }
     }
 }
 
@@ -73,6 +86,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             DockIcon.showOpen()
             DesktopGun.shared.registerHotKey()
+            styleMainWindow()
+        }
+    }
+
+    @MainActor
+    func styleMainWindow() {
+        DispatchQueue.main.async {
+            for win in NSApp.windows where !(win is NSPanel) && !(win is AimWindow) {
+                win.backgroundColor = AMTheme.nsChassis
+                win.titlebarAppearsTransparent = true
+            }
         }
     }
 

@@ -58,6 +58,31 @@ final class Store: ObservableObject {
         add([url], besideSource: true)
     }
 
+    func openFilePicker() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        panel.allowedContentTypes = [.image, .folder]
+        if panel.runModal() == .OK { add(panel.urls) }
+    }
+
+    func pasteFromClipboard() {
+        let pb = NSPasteboard.general
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            add(urls)
+            return
+        }
+        if let tiff = pb.data(forType: .tiff),
+           let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            try? FileManager.default.createDirectory(at: Self.workRoot, withIntermediateDirectories: true)
+            let tmp = Self.workRoot.appendingPathComponent("clipboard-\(Int(Date().timeIntervalSince1970)).png")
+            if (try? png.write(to: tmp)) != nil {
+                add([tmp])
+            }
+        }
+    }
+
     /// Image files, and the images inside dropped folders (subfolders included, hidden files left out).
     func add(_ urls: [URL], besideSource: Bool = false) {
         let images = urls.flatMap(Self.images(in:))

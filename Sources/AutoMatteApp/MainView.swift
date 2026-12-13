@@ -5,46 +5,251 @@ import UniformTypeIdentifiers
 
 struct MainView: View {
     @EnvironmentObject var store: Store
+    @ObservedObject private var gun = DesktopGun.shared
     @State private var targeted = false
+    @State private var isMuted = AMRaySoundEngine.shared.isMuted
     @AppStorage(Keys.pageColor) private var pageColor = "DAE8F0"
     @AppStorage("previewOnPage") private var onPage = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                if let item = store.selected {
-                    ItemView(item: item, onPage: onPage, page: Hex.color(pageColor))
-                        .id(item.id)
-                } else {
-                    DropHint(targeted: targeted)
-                }
-                if targeted && store.selected != nil {
-                    RoundedRectangle(cornerRadius: 18).strokeBorder(Color.accentColor, lineWidth: 3).padding(6)
-                }
+        ZStack {
+            VStack(spacing: 0) {
+                topDeck
+                    .overlay(alignment: .bottom) { hairline }
+                chamber
+                    .overlay(alignment: .bottom) { hairline }
+                triggerDeck
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if store.items.count > 1 {
-                Divider()
-                QueueStrip()
-            }
+            .background(AMTheme.chassisGradient)
+
+            AMMatteGrainOverlay()
+
+            // Grelha de desenvolvimento DIN A6 · C1–C4 (Dev › Mostrar Grelha · ⌥⌘G)
+            AMDebugGridOverlay()
         }
-        .frame(minWidth: 380, idealWidth: 440, minHeight: 440, idealHeight: 540)
+        .frame(width: AMTheme.windowWidth, height: AMTheme.windowHeight)
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
             load(providers)
             return true
         }
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Toggle(isOn: $store.rayGun) { Label("Ray gun", systemImage: "scope") }
-                    .help("Ray gun: click a piece of background that stayed to take it away; Option-click brings back what went by mistake. ⌘Z undoes.")
-                    .disabled(!(store.selected?.isDone ?? false))
+    }
+
+    private var hairline: some View {
+        Rectangle().fill(AMTheme.hairline).frame(height: 1)
+    }
+
+    // MARK: - Top Instrument Strip (40 pt = 2×20 · C1–C4)
+
+    private var topDeck: some View {
+        HStack(spacing: 5) {
+            ZStack {
+                Circle()
+                    .fill(AMTheme.recess)
+                    .frame(width: 10, height: 10)
+                    .overlay(Circle().strokeBorder(AMTheme.hairlineStrong, lineWidth: 0.75))
+                Circle()
+                    .fill(statusLEDColor)
+                    .frame(width: 5.5, height: 5.5)
             }
-            ToolbarItem(placement: .automatic) {
-                Toggle(isOn: $onPage) { Label("Page colour", systemImage: "square.fill") }
-                    .help("Show the result on the page colour instead of the checkerboard")
-                    .disabled(store.selected == nil)
+
+            Text("AUTOMATTE")
+                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                .tracking(1.0)
+                .foregroundColor(AMTheme.ink)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Button {
+                DesktopGun.shared.toggle()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "scope")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text("PISTOLA")
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                }
+            }
+            .buttonStyle(AMKeycapButtonStyle(isActive: gun.aiming, isCompact: true))
+            .help("Pistola de raios no Desktop e Finder (⌥⌘Z)")
+
+            Button {
+                store.rayGun.toggle()
+            } label: {
+                Image(systemName: "wand.and.rays")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .buttonStyle(AMKeycapButtonStyle(isActive: store.rayGun, isCompact: true))
+            .disabled(!(store.selected?.isDone ?? false))
+            .help("Ray gun: click a piece of background that stayed to take it away; Option-click brings back what went by mistake. ⌘Z undoes.")
+
+            Button {
+                onPage.toggle()
+            } label: {
+                Image(systemName: onPage ? "square.fill" : "checkerboard.rectangle")
+                    .font(.system(size: 10))
+            }
+            .buttonStyle(AMKeycapButtonStyle(isActive: onPage, isCompact: true))
+            .disabled(store.selected == nil)
+            .help("Show the result on the page colour instead of the checkerboard")
+
+            Button {
+                isMuted.toggle()
+                AMRaySoundEngine.shared.isMuted = isMuted
+            } label: {
+                Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .font(.system(size: 10))
+            }
+            .buttonStyle(AMKeycapButtonStyle(isCompact: true))
+            .help(isMuted ? "Ligar som do raio" : "Silenciar som do raio")
+        }
+        .padding(.horizontal, AMTheme.margin)
+        .frame(height: 40)
+    }
+
+    private var statusLEDColor: Color {
+        if store.selected?.busy == true || store.hasQueued {
+            return AMTheme.rayVermilion
+        }
+        if let item = store.selected {
+            switch item.state {
+            case .working, .queued: return AMTheme.rayAmber
+            case .done: return item.flags.isEmpty ? AMTheme.plasmaMint : AMTheme.rayAmber
+            case .failed: return AMTheme.rayVermilion
             }
         }
+        return AMTheme.inkMuted.opacity(0.45)
+    }
+
+    // MARK: - Center Optical Masking Chamber (380 pt = 19×20 · C1–C4)
+
+    private var chamber: some View {
+        ZStack {
+            AMTheme.chamberGradient
+
+            VStack(spacing: 0) {
+                if let item = store.selected {
+                    ItemView(item: item, onPage: onPage, page: Hex.color(pageColor))
+                        .id(item.id)
+                } else {
+                    SilentEmptyChamber(targeted: targeted)
+                }
+
+                if store.items.count > 1 {
+                    QueueStrip()
+                        .overlay(alignment: .top) { hairline }
+                }
+            }
+
+            if targeted {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(AMTheme.rayAmber, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    .padding(10)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(height: 380)
+    }
+
+    // MARK: - Bottom Telemetry (C1–C2) + Vermilion Action Trigger (C3–C4) · 60 pt = 3×20
+
+    private var triggerDeck: some View {
+        HStack(spacing: AMTheme.gutter) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let item = store.selected {
+                    Text(item.savedTo != nil ? "GRAVADO" : (item.isDone ? "SAÍDA" : "ESTADO"))
+                        .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                        .tracking(0.9)
+                        .foregroundColor(item.savedTo != nil ? AMTheme.plasmaMint : AMTheme.inkMuted)
+
+                    if item.savedTo != nil {
+                        Button {
+                            store.revealInFinder(item.id)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(AMTheme.plasmaMint)
+                                Text(item.files.first?.lastPathComponent ?? item.source.lastPathComponent)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundColor(AMTheme.ink)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .help("Show in Finder")
+                    } else {
+                        Text(item.files.first?.lastPathComponent ?? item.source.lastPathComponent)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundColor(AMTheme.ink)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                } else {
+                    Text("MODO")
+                        .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                        .tracking(0.9)
+                        .foregroundColor(AMTheme.inkMuted)
+                    Text("PNG transparente")
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundColor(AMTheme.ink)
+                        .lineLimit(1)
+                }
+            }
+            .frame(width: AMTheme.twoColWidth, alignment: .leading)
+
+            HStack(spacing: 6) {
+                if let item = store.selected {
+                    Button {
+                        store.clear()
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(AMKeycapButtonStyle(isCompact: true))
+                    .help("Clear")
+
+                    if store.hasQueued {
+                        Button {
+                            store.stop()
+                        } label: {
+                            Text("PARAR")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(AMZapTriggerButtonStyle())
+                    } else {
+                        Button {
+                            store.save(item.id)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "square.and.arrow.down")
+                                    .font(.system(size: 11, weight: .bold))
+                                Text("GRAVAR")
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(AMZapTriggerButtonStyle())
+                        .disabled(!item.isDone)
+                        .keyboardShortcut("s", modifiers: .command)
+                    }
+                } else {
+                    Button {
+                        DesktopGun.shared.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "scope")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("PISTOLA")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(AMZapTriggerButtonStyle())
+                }
+            }
+            .frame(width: AMTheme.twoColWidth)
+        }
+        .padding(.horizontal, AMTheme.margin)
+        .frame(height: 60)
     }
 
     private func load(_ providers: [NSItemProvider]) {
@@ -64,33 +269,69 @@ struct MainView: View {
     }
 }
 
-/// The empty window: the whole of it is the target.
-struct DropHint: View {
+/// Câmara silenciosa padrão do Arsenal Ray Guns (zero texto "Larga aqui as imagens").
+private struct SilentEmptyChamber: View {
+    @EnvironmentObject var store: Store
+    @ObservedObject private var gun = DesktopGun.shared
     let targeted: Bool
 
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: "scissors")
-                .font(.system(size: 54, weight: .light))
-                .rotationEffect(.degrees(targeted ? -18 : 0))
-                .scaleEffect(targeted ? 1.12 : 1)
-            Text("Drop images here")
-                .font(.title2.weight(.semibold))
-            Text("The background goes, and the image is cut to the object.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 280)
+            // Mira óptica de máscara / recorte (assinatura visual do Mk.I Optical Masker)
+            ZStack {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(
+                        targeted ? AMTheme.rayAmber : AMTheme.hairlineStrong,
+                        lineWidth: targeted ? 1.5 : 1
+                    )
+                    .frame(width: 96, height: 96)
+
+                Circle()
+                    .strokeBorder(
+                        targeted ? AMTheme.rayVermilion : AMTheme.hairlineStrong,
+                        style: StrokeStyle(lineWidth: 1, dash: [4, 4])
+                    )
+                    .frame(width: 62, height: 62)
+
+                Rectangle().fill(AMTheme.hairlineStrong).frame(width: 112, height: 1)
+                Rectangle().fill(AMTheme.hairlineStrong).frame(width: 1, height: 112)
+
+                Circle()
+                    .fill(targeted ? AMTheme.rayVermilion : AMTheme.inkMuted.opacity(0.55))
+                    .frame(width: 6, height: 6)
+            }
+            .scaleEffect(targeted ? 1.06 : 1.0)
+            .animation(.spring(response: 0.25, dampingFraction: 0.65), value: targeted)
+
+            Text("PNG transparente · recorte exacto")
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(AMTheme.inkMuted)
+
+            HStack(spacing: 8) {
+                Button {
+                    DesktopGun.shared.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "scope")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text("Pistola (⌥⌘Z)")
+                    }
+                }
+                .buttonStyle(AMKeycapButtonStyle(isActive: gun.aiming, isCompact: true))
+
+                Button("Escolher…") {
+                    store.openFilePicker()
+                }
+                .buttonStyle(AMKeycapButtonStyle(isCompact: true))
+
+                Button("Colar (⌘V)") {
+                    store.pasteFromClipboard()
+                }
+                .buttonStyle(AMKeycapButtonStyle(isCompact: true))
+            }
         }
-        .foregroundStyle(targeted ? Color.accentColor : Color.primary)
+        .padding(.horizontal, AMTheme.margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 18)
-                .strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
-                .foregroundStyle(targeted ? Color.accentColor : Color.secondary.opacity(0.5))
-                .padding(14)
-        )
-        .animation(.spring(response: 0.35, dampingFraction: 0.6), value: targeted)
     }
 }
 
@@ -101,27 +342,31 @@ struct ItemView: View {
     let item: Item
     let onPage: Bool
     let page: Color
-    /// 0: all photo, 1: all cut-out.
     @State private var sweep: CGFloat = 0
     @State private var showBefore = false
-    /// Where the ray gun points, in the stage's coordinates: the loupe follows it.
     @State private var aim: CGPoint?
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 0) {
             ZStack {
                 stage
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator))
-                if case .working = item.state { ProgressView().controlSize(.large) }
-                if item.busy { ProgressView().controlSize(.large) }
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(AMTheme.hairlineStrong, lineWidth: 0.75))
+                if case .working = item.state { ProgressView().controlSize(.regular) }
+                if item.busy { ProgressView().controlSize(.regular) }
             }
-            .aspectRatio(1, contentMode: .fit)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, AMTheme.margin)
             .padding(.top, 14)
-            footer
-                .padding(.horizontal, 16)
-                .padding(.bottom, 14)
+            .padding(.bottom, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            metaStrip
+                .padding(.horizontal, AMTheme.margin)
+                .frame(height: item.isDone && !item.hasSkuInName ? 60 : 40)
+                .background(AMTheme.chassis.opacity(0.6))
+                .overlay(alignment: .top) {
+                    Rectangle().fill(AMTheme.hairline).frame(height: 1)
+                }
         }
         .onAppear { if item.isDone { sweep = 1 } }
         .onChange(of: item.isDone) { _, done in
@@ -150,7 +395,6 @@ struct ItemView: View {
                     .allowsHitTesting(false)
                 }
                 if store.rayGun, item.isDone, let result = item.result {
-                    // The ray gun: the click lands on the pixel under it, in the image's own pixels.
                     Color.clear
                         .contentShape(Rectangle())
                         .onTapGesture(coordinateSpace: .local) { p in
@@ -173,18 +417,16 @@ struct ItemView: View {
                         }
                         .onDisappear { NSCursor.arrow.set(); aim = nil }
                     if let p = aim {
-                        // The loupe beside the sight, never under it, inside the stage.
                         Loupe(image: result, aim: p, stage: g.size, page: onPage ? page : nil)
-                            .position(x: p.x + 90 < g.size.width - 6 ? p.x + 90 : p.x - 90,
-                                      y: min(max(p.y - 90, 66), g.size.height - 66))
+                            .position(x: p.x + 80 < g.size.width - 6 ? p.x + 80 : p.x - 80,
+                                      y: min(max(p.y - 80, 62), g.size.height - 62))
                             .allowsHitTesting(false)
                     }
                 }
                 if sweep > 0 && sweep < 1 {
-                    // The edge of the sweep: a thin bright blade.
                     LinearGradient(colors: [.clear, .white.opacity(0.9), .clear], startPoint: .leading, endPoint: .trailing)
                         .frame(width: 14)
-                        .shadow(color: .accentColor.opacity(0.8), radius: 8)
+                        .shadow(color: AMTheme.rayVermilion.opacity(0.8), radius: 8)
                         .position(x: g.size.width * sweep, y: g.size.height / 2)
                         .frame(height: g.size.height)
                         .allowsHitTesting(false)
@@ -193,50 +435,54 @@ struct ItemView: View {
         }
     }
 
-    @ViewBuilder private var footer: some View {
+    @ViewBuilder private var metaStrip: some View {
         switch item.state {
         case .queued, .working:
-            Text(item.source.lastPathComponent).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            HStack {
+                Text("A recortar…")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(AMTheme.inkMuted)
+                Spacer()
+            }
         case .failed(let message):
-            Label(message, systemImage: "xmark.octagon.fill").foregroundStyle(.red).font(.callout)
+            HStack(spacing: 6) {
+                Image(systemName: "xmark.octagon.fill").foregroundColor(AMTheme.rayVermilion)
+                Text(message).font(.system(size: 10, design: .monospaced)).foregroundColor(AMTheme.rayVermilion).lineLimit(1)
+                Spacer()
+            }
         case .done:
-            VStack(spacing: 8) {
-                HStack(spacing: 8) {
+            VStack(spacing: 5) {
+                HStack(spacing: 6) {
                     StatusBadge(flags: item.flags)
-                    // The size in pixels says at once whether the photo is big enough; a scale above 1 is an enlargement.
-                    Text(String(format: NSLocalizedString("%d × %d px, scale %.2f", comment: "size and scale"),
-                                Int(item.result?.size.width ?? 0), Int(item.result?.size.height ?? 0), item.scale))
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    Text("\(Int(item.result?.size.width ?? 0))×\(Int(item.result?.size.height ?? 0)) px")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(AMTheme.inkMuted)
+                        .monospacedDigit()
                     Spacer()
-                    Button {
-                    } label: { Image(systemName: "eye") }
-                        .buttonStyle(.borderless)
-                        .help("Hold to see the original")
-                        .simultaneousGesture(DragGesture(minimumDistance: 0)
-                            .onChanged { _ in showBefore = true }
-                            .onEnded { _ in showBefore = false })
+                    Button {} label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "eye").font(.system(size: 9.5))
+                            Text("ORIG").font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        }
+                    }
+                    .buttonStyle(AMKeycapButtonStyle(isActive: showBefore, isCompact: true))
+                    .help("Hold to see the original")
+                    .simultaneousGesture(DragGesture(minimumDistance: 0)
+                        .onChanged { _ in showBefore = true }
+                        .onEnded { _ in showBefore = false })
                 }
-                HStack(spacing: 8) {
-                    if !item.hasSkuInName {
-                        // Kept in the store as it is typed: it survives moving to another picture and back,
-                        // and the file name beside it follows each key.
-                        TextField("SKU", text: Binding(get: { item.sku }, set: { store.setSku($0, for: item.id) }))
+
+                if !item.hasSkuInName {
+                    HStack(spacing: 6) {
+                        Text("SKU")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundColor(AMTheme.inkMuted)
+                        TextField("Código SKU", text: Binding(get: { item.sku }, set: { store.setSku($0, for: item.id) }))
                             .textFieldStyle(.roundedBorder)
-                            // A ray gun shot writes the outputs under the names they had when it started.
+                            .controlSize(.small)
                             .disabled(item.busy)
-                            .frame(width: 110)
                             .onSubmit { store.save(item.id) }
                     }
-                    Text(item.files.first?.lastPathComponent ?? "")
-                        .font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    if item.savedTo != nil {
-                        Button { store.revealInFinder(item.id) } label: { Label("Saved", systemImage: "checkmark.circle.fill") }
-                            .buttonStyle(.borderless).foregroundStyle(.green)
-                            .help("Show in Finder")
-                    }
-                    Button("Save") { store.save(item.id) }
-                        .keyboardShortcut("s", modifiers: .command)
                 }
             }
         }
@@ -253,12 +499,20 @@ struct StatusBadge: View {
 
     var body: some View {
         if flags.isEmpty {
-            Label("Ready", systemImage: "checkmark.seal.fill")
-                .labelStyle(.titleAndIcon).font(.callout.weight(.semibold)).foregroundStyle(.green)
+            HStack(spacing: 4) {
+                Circle().fill(AMTheme.plasmaMint).frame(width: 6, height: 6)
+                Text("PRONTO")
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(AMTheme.plasmaMint)
+            }
         } else {
-            Label("Check", systemImage: "exclamationmark.triangle.fill")
-                .labelStyle(.titleAndIcon).font(.callout.weight(.semibold)).foregroundStyle(.orange)
-                .help(flags.map(Self.explain).joined(separator: "\n"))
+            HStack(spacing: 4) {
+                Circle().fill(AMTheme.rayAmber).frame(width: 6, height: 6)
+                Text("VERIFICAR")
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(AMTheme.rayAmber)
+            }
+            .help(flags.map(Self.explain).joined(separator: "\n"))
         }
     }
 
@@ -277,8 +531,7 @@ struct QueueStrip: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                // The newest on the left, where the strip starts: the last picture cut out is the first one seen.
+            HStack(spacing: 6) {
                 ForEach(store.items.reversed()) { item in
                     Button { store.selection = item.id } label: {
                         ZStack(alignment: .bottomTrailing) {
@@ -286,51 +539,52 @@ struct QueueStrip: View {
                                 if let img = item.result ?? item.original {
                                     Image(nsImage: img).resizable().scaledToFit()
                                 } else {
-                                    Color.secondary.opacity(0.2)
+                                    AMTheme.recess
                                 }
                             }
-                            .frame(width: 52, height: 52)
+                            .frame(width: 42, height: 42)
                             .background(Checkerboard(cell: 5))
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                            .overlay(RoundedRectangle(cornerRadius: 6)
-                                .strokeBorder(item.id == store.selected?.id ? Color.accentColor : Color.clear, lineWidth: 2))
-                            dot(item).offset(x: 3, y: 3)
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .strokeBorder(item.id == store.selected?.id ? AMTheme.rayVermilion : AMTheme.hairlineStrong,
+                                                  lineWidth: item.id == store.selected?.id ? 1.8 : 0.75)
+                            )
+                            dot(item).offset(x: 2, y: 2)
                         }
                     }
                     .buttonStyle(.plain)
                     .help(item.source.lastPathComponent)
                 }
             }
-            .padding(10)
+            .padding(.horizontal, AMTheme.margin)
+            .padding(.vertical, 8)
         }
-        .frame(height: 74)
+        .frame(height: 60)
+        .background(AMTheme.chassis.opacity(0.6))
     }
 
     @ViewBuilder private func dot(_ item: Item) -> some View {
         switch item.state {
-        case .queued: Circle().fill(Color.secondary).frame(width: 10, height: 10)
+        case .queued: Circle().fill(AMTheme.inkMuted).frame(width: 8, height: 8)
         case .working: ProgressView().controlSize(.mini)
-        case .failed: Circle().fill(Color.red).frame(width: 10, height: 10)
-        case .done: Circle().fill(item.flags.isEmpty ? Color.green : Color.orange).frame(width: 10, height: 10)
+        case .failed: Circle().fill(AMTheme.rayVermilion).frame(width: 8, height: 8)
+        case .done: Circle().fill(item.flags.isEmpty ? AMTheme.plasmaMint : AMTheme.rayAmber).frame(width: 8, height: 8)
         }
     }
 }
 
-/// The ray gun's loupe (Rui, 12-Dec-2026: «A mira devia ter uma lupa integrada... apontávamos a mira a uma zona que
-/// amplia»): the result around the sight, four times larger, pixel for pixel, with the cross where the shot lands.
 struct Loupe: View {
     let image: NSImage
-    /// The sight, in the stage's coordinates.
     let aim: CGPoint
     let stage: CGSize
     let page: Color?
-    var side: CGFloat = 120
+    var side: CGFloat = 110
     var zoom: CGFloat = 4
 
     var body: some View {
         let w = image.size.width, h = image.size.height
         let f = min(stage.width / max(w, 1), stage.height / max(h, 1))
-        // The sight in the displayed image's coordinates, then at the loupe's zoom.
         let qx = (aim.x - (stage.width - w * f) / 2) * zoom, qy = (aim.y - (stage.height - h * f) / 2) * zoom
         ZStack(alignment: .topLeading) {
             if let page { page } else { Checkerboard(cell: 6) }
@@ -344,8 +598,8 @@ struct Loupe: View {
         .clipShape(Circle())
         .overlay {
             ZStack {
-                Rectangle().fill(Color.red.opacity(0.9)).frame(width: 1, height: 22)
-                Rectangle().fill(Color.red.opacity(0.9)).frame(width: 22, height: 1)
+                Rectangle().fill(Color.red.opacity(0.9)).frame(width: 1, height: 20)
+                Rectangle().fill(Color.red.opacity(0.9)).frame(width: 20, height: 1)
             }
         }
         .overlay(Circle().strokeBorder(Color.primary.opacity(0.6), lineWidth: 2))
@@ -353,7 +607,6 @@ struct Loupe: View {
     }
 }
 
-/// The usual transparency pattern.
 struct Checkerboard: View {
     var cell: CGFloat = 10
 
