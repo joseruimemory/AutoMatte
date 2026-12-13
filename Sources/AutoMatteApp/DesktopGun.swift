@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import AutoMatteCore
 import Carbon.HIToolbox
 import SwiftUI
 import UniformTypeIdentifiers
@@ -34,7 +35,7 @@ final class DesktopGun: ObservableObject {
         }, 1, &spec, nil, nil)
         let id = EventHotKeyID(signature: OSType(0x414D_5447), id: 1)   // 'AMTG'
         let status = RegisterEventHotKey(UInt32(kVK_ANSI_Z), UInt32(cmdKey | optionKey), id, GetApplicationEventTarget(), 0, &hotKey)
-        Self.log.notice("atalho ⌥⌘Z registado: \(status == noErr ? "sim" : "não, erro \(status)", privacy: .public)")
+        Self.log.notice("atalho ⌥⌘Z registado: \(status == noErr ? "sim" : "não, erro \(status)", privacy: .public); acessibilidade: \(AXIsProcessTrusted() ? "sim" : "não", privacy: .public)")
     }
 
     func toggle() { aiming ? putDown() : takeUp() }
@@ -109,6 +110,8 @@ final class DesktopGun: ObservableObject {
     func fire(at point: NSPoint) {
         guard aiming, !firing else { return }
         firing = true
+        // The ray goes off with every shot, at once; a miss adds the system's Basso when the gun knows.
+        Self.playRay()
         // Accessibility counts from the top left of the main screen; AppKit from the bottom left.
         let top = NSScreen.screens.first?.frame.maxY ?? 0
         let target = CGPoint(x: point.x, y: top - point.y)
@@ -126,7 +129,6 @@ final class DesktopGun: ObservableObject {
             if let url {
                 Self.log.notice("acertou: \(url.lastPathComponent, privacy: .public)")
                 Flash.show(at: point, hit: true)
-                Self.play("Pop")
                 Store.shared.zap(url)
             } else {
                 Self.log.notice("falhou: \(why, privacy: .public)")
@@ -151,63 +153,243 @@ final class DesktopGun: ObservableObject {
         sound?.play()
     }
 
+    /// The shot's own sound (RaySound), made once.
+    private static let ray: NSSound? = {
+        let sound = NSSound(data: RaySound.wav())
+        if sound == nil { log.error("o som do raio não se fez") }
+        return sound
+    }()
+    private static func playRay() {
+        ray?.stop()
+        ray?.play()
+    }
+
     // MARK: Which file is under the gun
 
-    /// The picture file under a point of the screen, if it is the Finder's.
+    /// The roles that hold many items (a list, a column, a whole window): what they say is not about the item under
+    /// the gun, so the search for its name stops below them.
+    private static let containers: Set<String> = ["AXOutline", "AXList", "AXTable", "AXBrowser", "AXGrid",
+                                                  "AXScrollArea", "AXSplitGroup", "AXWindow", "AXApplication"]
+    private static let texts: Set<String> = ["AXTextField", "AXStaticText"]
+    /// What a file can be drawn as, in any view: what the gun hits must be one of these to have its name read.
+    private static let itemRoles: Set<String> = ["AXImage", "AXTextField", "AXStaticText", "AXCell", "AXRow", "AXGroup"]
+
+    /// The picture file under a point of the screen, if it is the Finder's, in any of its four views (Rui, 13-Dec-2026:
+    /// «a ray gun devia acertar nos 4 modos de visualizar no finder!»). An address the Finder gives is taken as it is.
+    /// Otherwise the name: on the Desktop and in icons, the icon says it; in a list or in columns, it is the text
+    /// beside the icon, in the same row; in a preview (the gallery's, the last column's), a text in the same group.
+    /// A name is only read from an item in the window's content (never the title bar, the toolbar, the path bar or
+    /// the sidebar), and only looked up in the one folder that view shows: the window's, or the Desktop outside any
+    /// window. Never a guess: a row inside an opened subfolder, a name the columns to the left also show, or two
+    /// pictures for one shot, is a miss; and a miss writes down what the Finder showed.
     static func picture(at point: CGPoint) -> (URL?, String) {
-        var hit: AXUIElement?
-        let status = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit)
-        guard status == .success, var element = hit else {
+        let system = AXUIElementCreateSystemWide()
+        // A Finder that does not answer does not hang the gun.
+        AXUIElementSetMessagingTimeout(system, 0.5)
+        var found: AXUIElement?
+        let status = AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &found)
+        guard status == .success, let hit = found else {
             log.error("hit test falhou: \(status.rawValue)")
             return (nil, NSLocalizedString("Nothing under the gun (Accessibility did not answer).", comment: ""))
         }
+        AXUIElementSetMessagingTimeout(hit, 0.5)
         var pid: pid_t = 0
-        AXUIElementGetPid(element, &pid)
+        AXUIElementGetPid(hit, &pid)
         let app = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "?"
-        log.notice("debaixo da mira: \(app, privacy: .public), \(string(element, kAXRoleAttribute) ?? "?", privacy: .public), «\(string(element, kAXTitleAttribute) ?? string(element, kAXValueAttribute) ?? "", privacy: .public)»")
-        guard app == "com.apple.finder" else {
-            return (nil, NSLocalizedString("That is not a picture in the Finder.", comment: ""))
+        log.notice("debaixo da mira: \(app, privacy: .public), \(describe(hit), privacy: .public)")
+        let notAPicture = NSLocalizedString("That is not a picture in the Finder.", comment: "")
+        guard app == "com.apple.finder" else { return (nil, notAPicture) }
+        let twoPictures = NSLocalizedString("More than one picture there: aim at the picture itself.", comment: "")
+
+        // Where the hit is: from it up to its window, or up to the Finder itself on the Desktop. A chain that stops
+        // anywhere else (the Finder did not answer) says nothing about where it is.
+        var chain: [AXUIElement] = []
+        var next: AXUIElement? = hit
+        while let current = next, chain.count < 16 {
+            chain.append(current)
+            if string(current, kAXRoleAttribute) == "AXWindow" { break }
+            next = parentOf(current)
         }
-        // The icon, its label or the group around them: whichever says which file it is.
-        var title: String?
-        for _ in 0..<4 {
-            if let url = urlAttribute(element, kAXURLAttribute) ?? urlAttribute(element, kAXDocumentAttribute),
-               url.isFileURL, isPicture(url) { return (url, "") }
-            if title == nil {
-                title = [string(element, kAXTitleAttribute), string(element, kAXValueAttribute)]
-                    .compactMap { $0 }.first { !$0.isEmpty }
+        let roles = chain.map { string($0, kAXRoleAttribute) ?? "" }
+        let window = roles.last == "AXWindow" ? chain.last : nil
+        let onDesktop = roles.last == "AXApplication"
+        // The sidebar: by what it says it is, and by where it is (the first pane of the window's split, when there are two).
+        var inSidebar = chain.contains { e in
+            [kAXIdentifierAttribute as String, kAXDescriptionAttribute as String].contains { attribute in
+                let s = string(e, attribute) ?? ""
+                return s.localizedCaseInsensitiveContains("sidebar") || s.localizedCaseInsensitiveContains("barra lateral")
+            }
+        }
+        if let split = roles.lastIndex(of: "AXSplitGroup"), split > 0,
+           let panes = children(of: chain[split], upTo: 12)?.filter({ string($0, kAXRoleAttribute) != "AXSplitter" }),
+           panes.count >= 2, CFEqual(panes[0], chain[split - 1]) {
+            inSidebar = true
+        }
+        let inContent = onDesktop || (window != nil && roles.dropLast().contains("AXScrollArea"))
+        let namesAllowed = inContent && !inSidebar && !roles.contains("AXToolbar") && itemRoles.contains(roles[0])
+        // A list row inside an opened subfolder: its folder is not the window's. A list row that does not say its
+        // level counts as one.
+        var nested = false
+        if let r = chain.prefix(4).firstIndex(where: { string($0, kAXRoleAttribute) == "AXRow" }),
+           r + 1 < chain.count, string(chain[r + 1], kAXRoleAttribute) == "AXOutline" {
+            nested = (number(chain[r], "AXDisclosureLevel") ?? 1) > 0
+        }
+        // The folder the view shows: the window's, when its title says the same (a search or Recents window shows
+        // files from many folders, and its title says so); the Desktop's, on the Desktop.
+        var folder: URL?
+        if let window {
+            if let url = urlAttribute(window, kAXDocumentAttribute), url.isFileURL {
+                let f = url.resolvingSymlinksInPath()
+                let title = string(window, kAXTitleAttribute) ?? ""
+                if title == FileManager.default.displayName(atPath: f.path) || title == f.lastPathComponent {
+                    folder = f
+                } else {
+                    log.notice("a janela «\(title, privacy: .public)» não é a pasta \(f.path, privacy: .public)")
+                }
+            }
+        } else if onDesktop {
+            folder = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0].resolvingSymlinksInPath()
+        }
+        // In columns, the columns to the left show the folders above the window's.
+        var above: [URL] = []
+        if roles.contains("AXBrowser"), var f = folder {
+            while f.path != "/", above.count < 32 {
+                f = f.deletingLastPathComponent()
+                above.append(f)
+            }
+        }
+        log.notice("pasta: \(folder?.path ?? "nenhuma", privacy: .public); nomes: \(namesAllowed ? (nested ? "subpasta" : "sim") : "não", privacy: .public); colunas acima: \(above.count, privacy: .public)")
+
+        var listings: [URL: [String]] = [:]
+        /// The files in `folder` the Finder shows under `name` (it hides the extension: «200957» is 200957.jpg).
+        func files(named name: String, in folder: URL) -> [URL] {
+            guard !name.isEmpty, !name.contains("/") else { return [] }
+            let exact = folder.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: exact.path) { return [exact] }
+            let names = listings[folder] ?? ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+            listings[folder] = names
+            return names.filter { ($0 as NSString).deletingPathExtension == name }
+                .map { folder.appendingPathComponent($0) }
+                .filter { FileManager.default.displayName(atPath: $0.path) == name }
+        }
+
+        // From the hit up, item by item: the icon, the row or group it is in, never the list around them.
+        var element = hit
+        for level in 0..<4 {
+            if level > 0 && containers.contains(string(element, kAXRoleAttribute) ?? "") { break }
+            var addresses = Set<URL>()
+            var names: [String] = []
+            // An address only from the hit and the items above it (never a child: it may be another file's).
+            for attribute in [kAXURLAttribute as String, kAXDocumentAttribute as String] {
+                if let url = urlAttribute(element, attribute), url.isFileURL, isPicture(url) {
+                    addresses.insert(url.resolvingSymlinksInPath())
+                }
+            }
+            func look(at e: AXUIElement, names readNames: Bool) {
+                guard readNames else { return }
+                for attribute in [kAXTitleAttribute as String, kAXValueAttribute as String, kAXDescriptionAttribute as String, "AXFilename"] {
+                    if let s = string(e, attribute), !s.isEmpty, !names.contains(s) { names.append(s) }
+                }
+            }
+            look(at: element, names: namesAllowed)
+            // The texts beside it, only in an item: a row, a cell, a group with one icon at most (a group of icons is
+            // a list of items, and its texts are the other files' names).
+            if let kids = children(of: element, upTo: 12),
+               kids.filter({ string($0, kAXRoleAttribute) == (kAXImageRole as String) }).count <= 1 {
+                for kid in kids where namesAllowed && texts.contains(string(kid, kAXRoleAttribute) ?? "") { look(at: kid, names: true) }
+            }
+            if addresses.count == 1, let url = addresses.first { return (url, "") }
+            if addresses.count > 1 {
+                log.notice("mais de um endereço no nível \(level, privacy: .public)")
+                dump(hit)
+                return (nil, twoPictures)
+            }
+            if !names.isEmpty, nested {
+                log.notice("linha de uma subpasta aberta: \(names.joined(separator: " | "), privacy: .public)")
+                return (nil, NSLocalizedString("That is inside an opened subfolder: open the folder and shoot there.", comment: ""))
+            }
+            if let folder {
+                var pictures: [(URL, String)] = []
+                for name in names {
+                    for url in files(named: name, in: folder) where isPicture(url) && !pictures.contains(where: { $0.0 == url }) {
+                        pictures.append((url, name))
+                    }
+                }
+                if pictures.count > 1 {
+                    log.notice("mais de uma imagem no nível \(level, privacy: .public): \(pictures.map(\.0.lastPathComponent).joined(separator: ", "), privacy: .public)")
+                    dump(hit)
+                    return (nil, twoPictures)
+                }
+                if let (url, name) = pictures.first {
+                    // The same name in a column to the left may be the file under the gun, and not this one.
+                    if let other = above.first(where: { !files(named: name, in: $0).isEmpty }) {
+                        log.notice("«\(name, privacy: .public)» também em \(other.path, privacy: .public)")
+                        return (nil, twoPictures)
+                    }
+                    return (url, "")
+                }
             }
             guard let parent = parentOf(element) else { break }
             element = parent
         }
-        // Only a name: look for it in the folder of the Finder window it is in, or on the Desktop.
-        let notAPicture = NSLocalizedString("That is not a picture in the Finder.", comment: "")
-        guard let title, !title.isEmpty else { return (nil, notAPicture) }
-        let folder = folderOfWindow(around: hit!) ?? FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        let match = names.first { $0 == title } ?? names.first { FileManager.default.displayName(atPath: folder.appendingPathComponent($0).path) == title }
-        guard let match else {
-            log.notice("«\(title, privacy: .public)» não está em \(folder.path, privacy: .public)")
-            return (nil, notAPicture)
-        }
-        let url = folder.appendingPathComponent(match)
-        return isPicture(url) ? (url, "") : (nil, notAPicture)
+        dump(hit)
+        return (nil, notAPicture)
     }
 
     private static func isPicture(_ url: URL) -> Bool {
         UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) ?? false
     }
 
-    private static func folderOfWindow(around element: AXUIElement) -> URL? {
+    private static func ancestor(of element: AXUIElement, role: String) -> AXUIElement? {
         var e: AXUIElement? = element
-        for _ in 0..<12 {
+        for _ in 0..<16 {
             guard let current = e else { return nil }
-            if string(current, kAXRoleAttribute) == (kAXWindowRole as String) {
-                return urlAttribute(current, kAXDocumentAttribute)
-            }
+            if string(current, kAXRoleAttribute) == role { return current }
             e = parentOf(current)
         }
         return nil
+    }
+
+    /// The children, when there are at most `limit` of them (a list's thousand rows are not read).
+    private static func children(of element: AXUIElement, upTo limit: Int) -> [AXUIElement]? {
+        var count: CFIndex = 0
+        guard AXUIElementGetAttributeValueCount(element, kAXChildrenAttribute as CFString, &count) == .success,
+              count > 0, count <= limit else { return nil }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success else { return nil }
+        return value as? [AXUIElement]
+    }
+
+    /// A miss writes down what the Finder showed, from the hit up to its window, so the next fix starts from the facts.
+    private static func dump(_ hit: AXUIElement) {
+        var e: AXUIElement? = hit
+        for level in 0..<6 {
+            guard let current = e else { break }
+            var count: CFIndex = 0
+            AXUIElementGetAttributeValueCount(current, kAXChildrenAttribute as CFString, &count)
+            log.notice("falhou, nível \(level) (\(count) filhos): \(describe(current), privacy: .public)")
+            if level < 2, let kids = children(of: current, upTo: 12) {
+                for kid in kids { log.notice("  filho: \(describe(kid), privacy: .public)") }
+            }
+            if string(current, kAXRoleAttribute) == "AXWindow" { break }
+            e = parentOf(current)
+        }
+    }
+
+    private static func describe(_ element: AXUIElement) -> String {
+        var names: CFArray?
+        AXUIElementCopyAttributeNames(element, &names)
+        let attributes = (names as? [String]) ?? []
+        let said = ["AXSubrole", "AXTitle", "AXValue", "AXDescription", "AXFilename", "AXURL", "AXDocument", "AXIdentifier"].compactMap { a -> String? in
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, a as CFString, &value) == .success, let value else { return nil }
+            let text: String
+            if CFGetTypeID(value) == CFURLGetTypeID() { text = ((value as! CFURL) as URL).absoluteString }
+            else if let s = value as? String { text = s }
+            else { return nil }
+            return text.isEmpty ? nil : "\(a)=«\(text.prefix(90))»"
+        }
+        return "\(string(element, kAXRoleAttribute) ?? "?") \(said.joined(separator: " ")) [\(attributes.joined(separator: ","))]"
     }
 
     private static func parentOf(_ element: AXUIElement) -> AXUIElement? {
@@ -215,6 +397,12 @@ final class DesktopGun: ObservableObject {
         guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &value) == .success,
               let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
+    }
+
+    private static func number(_ element: AXUIElement, _ attribute: String) -> Int? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+        return (value as? NSNumber)?.intValue
     }
 
     private static func string(_ element: AXUIElement, _ attribute: String) -> String? {

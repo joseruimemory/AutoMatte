@@ -59,5 +59,7 @@
 "Cancel" = "Cancelar";
 "Nothing under the gun (Accessibility did not answer)." = "Nada debaixo da mira (a Acessibilidade não respondeu).";
 "That is not a picture in the Finder." = "Isso não é uma imagem do Finder.";
+"More than one picture there: aim at the picture itself." = "Mais de uma imagem ali: aponta à própria imagem.";
+"That is inside an opened subfolder: open the folder and shoot there." = "Isso está numa subpasta aberta: abre a pasta e dispara lá.";
 "Cut: %@" = "Recortada: %@";
 "Ray gun: click a picture in the Finder · Esc to put it down" = "Pistola de raios: clica numa imagem do Finder · Esc para a pousar";

@@ -59,5 +59,7 @@
 "Cancel" = "Cancel";
 "Nothing under the gun (Accessibility did not answer)." = "Nothing under the gun (Accessibility did not answer).";
 "That is not a picture in the Finder." = "That is not a picture in the Finder.";
+"More than one picture there: aim at the picture itself." = "More than one picture there: aim at the picture itself.";
+"That is inside an opened subfolder: open the folder and shoot there." = "That is inside an opened subfolder: open the folder and shoot there.";
 "Cut: %@" = "Cut: %@";
 "Ray gun: click a picture in the Finder · Esc to put it down" = "Ray gun: click a picture in the Finder · Esc to put it down";
