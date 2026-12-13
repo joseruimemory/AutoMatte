@@ -177,6 +177,8 @@ final class DesktopGun: ObservableObject {
         "AXScrollArea", "AXSplitGroup", "AXWindow", "AXApplication"
     ]
     private static let textRoles: Set<String> = ["AXTextField", "AXStaticText"]
+    /// The roles an item of a listing sits in, in any of the Finder's views: an image inside one is an item's icon.
+    private static let itemRoles: Set<String> = ["AXRow", "AXCell", "AXOutline", "AXList", "AXTable", "AXGrid"]
 
     static func picture(at point: CGPoint) -> (URL?, String) {
         let system = AXUIElementCreateSystemWide()
@@ -234,7 +236,12 @@ final class DesktopGun: ObservableObject {
         }
 
         // 2. Pré-visualização de Galeria / Colunas
-        if let window, let previewURL = selectedPreviewPicture(in: window, hitRole: roles.first ?? "") {
+        // The preview shows the selected item, so the selection counts only when the shot lands on the preview's
+        // own image: a picture element that is not part of any list of items and carries no file address of its
+        // own. A shot at empty space, at the window's title or at an icon that is not a picture is a miss, never
+        // the selected file, which can be another one (Rui, 13-Dec-2026: «corrige tu»).
+        if let window, roles.first == "AXImage", !roles.contains(where: { itemRoles.contains($0) }),
+           !mayBeAnItem(hit), let previewURL = selectedPreviewPicture(in: window) {
             return (previewURL, "")
         }
 
@@ -312,10 +319,28 @@ final class DesktopGun: ObservableObject {
         return result
     }
 
-    private static func selectedPreviewPicture(in window: AXUIElement, hitRole: String) -> URL? {
-        guard hitRole == "AXImage" || hitRole == "AXGroup" || hitRole == "AXScrollArea" || hitRole == "AXStaticText" else {
-            return nil
+    /// Whether the element may be an item rather than the preview's image: it, its parent or one of its parent's few
+    /// children carries a file address (AXURL), as every item in the Finder's views does, picture or not. Whatever
+    /// cannot be read (no parent, a parent that is the window, too many children, an Accessibility error or timeout)
+    /// counts as an item: a miss is better than the wrong file.
+    private static func mayBeAnItem(_ elem: AXUIElement) -> Bool {
+        /// true: a file address; false: surely none; nil: could not tell.
+        func address(_ e: AXUIElement) -> Bool? {
+            var value: CFTypeRef?
+            switch AXUIElementCopyAttributeValue(e, kAXURLAttribute as CFString, &value) {
+            case .success: return urlAttribute(e, kAXURLAttribute as String)?.isFileURL == true
+            case .attributeUnsupported, .noValue: return false
+            default: return nil
+            }
         }
+        guard address(elem) == false,
+              let parent = parentOf(elem), string(parent, kAXRoleAttribute) != "AXWindow",
+              address(parent) == false,
+              let siblings = children(of: parent, upTo: 8) else { return true }
+        return siblings.contains { address($0) != false }
+    }
+
+    private static func selectedPreviewPicture(in window: AXUIElement) -> URL? {
         var queue: [AXUIElement] = [window]
         var visited = 0
         var selectedURLs = Set<URL>()
