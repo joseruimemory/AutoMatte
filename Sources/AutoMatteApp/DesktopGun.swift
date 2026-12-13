@@ -21,6 +21,7 @@ final class DesktopGun: ObservableObject {
     /// Each take-up and put-down is a new gun: a shot from the old one does not touch the new one.
     private var generation = 0
     private var alertOpen = false
+    private var askedSystem = false
     static let log = Logger(subsystem: "io.github.joseruimemory.AutoMatte", category: "pistola")
 
     /// ⌥⌘Z from anywhere: a Carbon hot key, which needs no permission.
@@ -43,6 +44,14 @@ final class DesktopGun: ObservableObject {
         // Without the permission the gun cannot tell which file is under it: say so, and open the page that gives it.
         guard AXIsProcessTrusted() else {
             Self.log.error("pistola: sem a autorização de Acessibilidade")
+            // The first time, macOS's own request (it also puts AutoMatte in the list); after that, ours, which says
+            // what is missing and opens the page.
+            if !askedSystem {
+                askedSystem = true
+                let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+                return
+            }
             guard !alertOpen else { return }
             alertOpen = true
             defer { alertOpen = false }

@@ -25,7 +25,13 @@ if [ -d Resources/Icons/AppIcon.icon ]; then
 else
   cp -f Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 fi
-codesign --force --sign - --timestamp=none "$APP" >/dev/null
+# The signature. With the same certificate every time, macOS keeps the Accessibility permission across builds (the
+# ray gun needs it); an ad-hoc signature changes with each build, and the permission has to be given again. A
+# certificate can be named in AUTOMATTE_SIGN_IDENTITY; otherwise the first "Developer ID Application" in the
+# keychain, and only without one, ad hoc.
+IDENTITY="${AUTOMATTE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application/ { print $2; exit }')}"
+codesign --force --sign "${IDENTITY:--}" --timestamp=none "$APP" >/dev/null
+echo "signed: ${IDENTITY:-ad hoc}"
 
 cp -f "$BIN/automatte" build/automatte
 codesign --force --sign - --timestamp=none build/automatte >/dev/null
