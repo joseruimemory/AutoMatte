@@ -31,6 +31,9 @@ public struct MatteOptions: Codable, Equatable {
     public var shadowTolerance: Float = 60
     /// Neutral means a chroma (C*ab) below this. Saturated colours are never treated as shadow.
     public var shadowMaxChroma: Float = 14
+    /// A cast shadow is smooth: printed art is grainy. A neutral pixel with this much grain or more (how far L* is
+    /// from the median of its neighbours, averaged over 5 × 5) is art, not shadow (195012: shadow 0–0.5, art 1.5–3.6).
+    public var shadowMaxRoughness: Float = 1
     /// The outer ring counts as a uniform background when this share of it is within `ringTolerance` of one colour.
     public var uniformShare: Float = 0.95
     /// ΔE used when classifying the outer ring.
@@ -49,6 +52,7 @@ public struct MatteOptions: Codable, Equatable {
         try check(minMargin >= 0 && minMargin < 0.45, "margin must be between 0 and 0.45")
         try check(backgroundTolerance > 0 && backgroundTolerance < 60, "background tolerance must be between 0 and 60")
         try check(shadowTolerance >= 0 && shadowTolerance < 100, "shadow tolerance must be between 0 and 100")
+        try check(shadowMaxRoughness > 0, "shadow roughness must be above 0")
         return self
     }
 }

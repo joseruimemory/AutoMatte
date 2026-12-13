@@ -23,7 +23,7 @@ final class DesktopGun: ObservableObject {
     private var generation = 0
     private var alertOpen = false
     private var askedSystem = false
-    static let log = Logger(subsystem: "io.github.joseruimemory.AutoMatte", category: "pistola")
+    static let log = Logger(subsystem: "io.github.joseruimemory.AutoMatte", category: "raygun")
 
     /// ⌥⌘Z from anywhere: a Carbon hot key, which needs no permission.
     func registerHotKey() {
@@ -35,7 +35,7 @@ final class DesktopGun: ObservableObject {
         }, 1, &spec, nil, nil)
         let id = EventHotKeyID(signature: OSType(0x414D_5447), id: 1)   // 'AMTG'
         let status = RegisterEventHotKey(UInt32(kVK_ANSI_Z), UInt32(cmdKey | optionKey), id, GetApplicationEventTarget(), 0, &hotKey)
-        Self.log.notice("atalho ⌥⌘Z registado: \(status == noErr ? "sim" : "não, erro \(status)", privacy: .public); acessibilidade: \(AXIsProcessTrusted() ? "sim" : "não", privacy: .public)")
+        Self.log.notice("hot key ⌥⌘Z registered: \(status == noErr ? "yes" : "no, error \(status)", privacy: .public); Accessibility: \(AXIsProcessTrusted() ? "yes" : "no", privacy: .public)")
     }
 
     func toggle() { aiming ? putDown() : takeUp() }
@@ -44,7 +44,7 @@ final class DesktopGun: ObservableObject {
         guard !aiming else { return }
         // Without the permission the gun cannot tell which file is under it: say so, and open the page that gives it.
         guard AXIsProcessTrusted() else {
-            Self.log.error("pistola: sem a autorização de Acessibilidade")
+            Self.log.error("ray gun: no Accessibility permission")
             // The first time, macOS's own request (it also puts AutoMatte in the list); after that, ours, which says
             // what is missing and opens the page.
             if !askedSystem {
@@ -91,7 +91,7 @@ final class DesktopGun: ObservableObject {
         keyMonitors = [NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: esc) as Any,
                        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in esc(e); return e } as Any]
         aiming = true
-        Self.log.notice("pistola armada em \(self.windows.count) ecrã(s)")
+        Self.log.notice("ray gun up on \(self.windows.count) screen(s)")
     }
 
     func putDown() {
@@ -102,7 +102,7 @@ final class DesktopGun: ObservableObject {
         windows = []
         aiming = false
         firing = false
-        Self.log.notice("pistola pousada")
+        Self.log.notice("ray gun down")
     }
 
     /// A shot. The gun steps aside for the hit test (and so does an AutoMatte window over the picture), and comes back:
@@ -122,16 +122,16 @@ final class DesktopGun: ObservableObject {
             !(w is AimWindow) && w.canBecomeMain && !w.ignoresMouseEvents && w.isVisible && w.frame.contains(point)
         }
         covering.forEach { $0.orderOut(nil) }
-        Self.log.notice("tiro em \(Int(point.x), privacy: .public), \(Int(point.y), privacy: .public)")
+        Self.log.notice("shot at \(Int(point.x), privacy: .public), \(Int(point.y), privacy: .public)")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
             let (url, why) = Self.picture(at: target)
             covering.forEach { $0.orderFront(nil) }
             if let url {
-                Self.log.notice("acertou: \(url.lastPathComponent, privacy: .public)")
+                Self.log.notice("hit: \(url.lastPathComponent, privacy: .public)")
                 Flash.show(at: point, hit: true)
                 Store.shared.zap(url)
             } else {
-                Self.log.notice("falhou: \(why, privacy: .public)")
+                Self.log.notice("missed: \(why, privacy: .public)")
                 Flash.show(at: point, hit: false)
                 Self.play("Basso")
             }
@@ -156,7 +156,7 @@ final class DesktopGun: ObservableObject {
     /// The shot's own sound (RaySound), made once.
     private static let ray: NSSound? = {
         let sound = NSSound(data: RaySound.wav())
-        if sound == nil { log.error("o som do raio não se fez") }
+        if sound == nil { log.error("the ray sound could not be made") }
         return sound
     }()
     private static func playRay() {
@@ -189,14 +189,14 @@ final class DesktopGun: ObservableObject {
         var found: AXUIElement?
         let status = AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &found)
         guard status == .success, let hit = found else {
-            log.error("hit test falhou: \(status.rawValue)")
+            log.error("hit test failed: \(status.rawValue)")
             return (nil, NSLocalizedString("Nothing under the gun (Accessibility did not answer).", comment: ""))
         }
         AXUIElementSetMessagingTimeout(hit, 0.5)
         var pid: pid_t = 0
         AXUIElementGetPid(hit, &pid)
         let app = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "?"
-        log.notice("debaixo da mira: \(app, privacy: .public), \(describe(hit), privacy: .public)")
+        log.notice("under the gun: \(app, privacy: .public), \(describe(hit), privacy: .public)")
         let notAPicture = NSLocalizedString("That is not a picture in the Finder.", comment: "")
         guard app == "com.apple.finder" else { return (nil, notAPicture) }
         let twoPictures = NSLocalizedString("More than one picture there: aim at the picture itself.", comment: "")
@@ -244,7 +244,7 @@ final class DesktopGun: ObservableObject {
                 if title == FileManager.default.displayName(atPath: f.path) || title == f.lastPathComponent {
                     folder = f
                 } else {
-                    log.notice("a janela «\(title, privacy: .public)» não é a pasta \(f.path, privacy: .public)")
+                    log.notice("the window “\(title, privacy: .public)” is not the folder \(f.path, privacy: .public)")
                 }
             }
         } else if onDesktop {
@@ -258,7 +258,7 @@ final class DesktopGun: ObservableObject {
                 above.append(f)
             }
         }
-        log.notice("pasta: \(folder?.path ?? "nenhuma", privacy: .public); nomes: \(namesAllowed ? (nested ? "subpasta" : "sim") : "não", privacy: .public); colunas acima: \(above.count, privacy: .public)")
+        log.notice("folder: \(folder?.path ?? "none", privacy: .public); names: \(namesAllowed ? (nested ? "subfolder" : "yes") : "no", privacy: .public); columns above: \(above.count, privacy: .public)")
 
         var listings: [URL: [String]] = [:]
         /// The files in `folder` the Finder shows under `name` (it hides the extension: «200957» is 200957.jpg).
@@ -300,12 +300,12 @@ final class DesktopGun: ObservableObject {
             }
             if addresses.count == 1, let url = addresses.first { return (url, "") }
             if addresses.count > 1 {
-                log.notice("mais de um endereço no nível \(level, privacy: .public)")
+                log.notice("more than one address at level \(level, privacy: .public)")
                 dump(hit)
                 return (nil, twoPictures)
             }
             if !names.isEmpty, nested {
-                log.notice("linha de uma subpasta aberta: \(names.joined(separator: " | "), privacy: .public)")
+                log.notice("row of an opened subfolder: \(names.joined(separator: " | "), privacy: .public)")
                 return (nil, NSLocalizedString("That is inside an opened subfolder: open the folder and shoot there.", comment: ""))
             }
             if let folder {
@@ -316,14 +316,14 @@ final class DesktopGun: ObservableObject {
                     }
                 }
                 if pictures.count > 1 {
-                    log.notice("mais de uma imagem no nível \(level, privacy: .public): \(pictures.map(\.0.lastPathComponent).joined(separator: ", "), privacy: .public)")
+                    log.notice("more than one picture at level \(level, privacy: .public): \(pictures.map(\.0.lastPathComponent).joined(separator: ", "), privacy: .public)")
                     dump(hit)
                     return (nil, twoPictures)
                 }
                 if let (url, name) = pictures.first {
                     // The same name in a column to the left may be the file under the gun, and not this one.
                     if let other = above.first(where: { !files(named: name, in: $0).isEmpty }) {
-                        log.notice("«\(name, privacy: .public)» também em \(other.path, privacy: .public)")
+                        log.notice("“\(name, privacy: .public)” is also in \(other.path, privacy: .public)")
                         return (nil, twoPictures)
                     }
                     return (url, "")
@@ -367,9 +367,9 @@ final class DesktopGun: ObservableObject {
             guard let current = e else { break }
             var count: CFIndex = 0
             AXUIElementGetAttributeValueCount(current, kAXChildrenAttribute as CFString, &count)
-            log.notice("falhou, nível \(level) (\(count) filhos): \(describe(current), privacy: .public)")
+            log.notice("missed, level \(level) (\(count) children): \(describe(current), privacy: .public)")
             if level < 2, let kids = children(of: current, upTo: 12) {
-                for kid in kids { log.notice("  filho: \(describe(kid), privacy: .public)") }
+                for kid in kids { log.notice("  child: \(describe(kid), privacy: .public)") }
             }
             if string(current, kAXRoleAttribute) == "AXWindow" { break }
             e = parentOf(current)

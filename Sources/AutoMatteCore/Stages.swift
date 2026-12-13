@@ -9,16 +9,31 @@ enum Background {
         let color: SIMD3<Float>
         /// Share of the ring within tolerance of that colour.
         let share: Float
+        /// The same share for each side: top, bottom, left, right.
+        let sides: [Float]
+        /// How much the background itself varies: the 90th percentile of the distance (ΔE) to its colour, over
+        /// the sides that are background.
+        let noise: Float
+
+        /// The sides that are background: an object that runs off the photo at one side leaves the other three
+        /// (Rui, 13-Dec-2026, 197326: the box cut by the right edge was taken for a busy background).
+        func free(_ share: Float) -> [Bool] { sides.map { $0 >= share } }
     }
 
     /// Looks at the outer ring of the image: if almost all of it is one colour, that colour is the background.
-    static func classify(_ img: RasterImage, lab: [Lab], ringWidth: Int, tolerance: Float) -> Ring {
+    static func classify(_ img: RasterImage, lab: [Lab], ringWidth: Int, tolerance: Float, freeShare: Float = 0.95) -> Ring {
         let w = img.width, h = img.height
         var idx: [Int] = []
+        var side: [[Int]] = [[], [], [], []]
         idx.reserveCapacity(2 * ringWidth * (w + h))
         for y in 0..<h {
             for x in 0..<w where x < ringWidth || y < ringWidth || x >= w - ringWidth || y >= h - ringWidth {
-                idx.append(y * w + x)
+                let i = y * w + x
+                idx.append(i)
+                if y < ringWidth { side[0].append(i) }
+                if y >= h - ringWidth { side[1].append(i) }
+                if x < ringWidth { side[2].append(i) }
+                if x >= w - ringWidth { side[3].append(i) }
             }
         }
         func median(_ v: [Float]) -> Float { let s = v.sorted(); return s[s.count / 2] }
@@ -29,14 +44,21 @@ enum Background {
             inliers += 1
         }
         let color = inliers > 0 ? sum / Float(inliers) : SIMD3<Float>(1, 1, 1)
-        return Ring(color: color, share: Float(inliers) / Float(max(idx.count, 1)))
+        let shares = side.map { s in Float(s.filter { lab[$0].distance(to: ref) < tolerance }.count) / Float(max(s.count, 1)) }
+        let bg = ColorMath.lab(color)
+        var spread = zip(side, shares).filter { $0.1 >= freeShare }.flatMap { $0.0 }.map { lab[$0].distance(to: bg) }
+        spread.sort()
+        let noise = spread.isEmpty ? tolerance : spread[spread.count * 9 / 10]
+        return Ring(color: color, share: Float(inliers) / Float(max(idx.count, 1)), sides: shares, noise: noise)
     }
 }
 
 enum FloodFill {
     /// Everything the background cannot reach from the border, walking only through pixels within `tolerance`
-    /// of the background colour. White inside the object stays, because the walk never gets there.
-    static func foreground(lab: [Lab], width w: Int, height h: Int, background: Lab, tolerance: Float) -> [Bool] {
+    /// of the background colour. White inside the object stays, because the walk never gets there. The walk starts
+    /// only from the sides in `from` (top, bottom, left, right): never from a side the object runs off.
+    static func foreground(lab: [Lab], width w: Int, height h: Int, background: Lab, tolerance: Float,
+                           from sides: [Bool] = [true, true, true, true]) -> [Bool] {
         let n = w * h
         var reached = [Bool](repeating: false, count: n)
         var queue: [Int] = []
@@ -47,8 +69,14 @@ enum FloodFill {
                 queue.append(i)
             }
         }
-        for x in 0..<w { seed(x); seed((h - 1) * w + x) }
-        for y in 0..<h { seed(y * w); seed(y * w + w - 1) }
+        for x in 0..<w {
+            if sides[0] { seed(x) }
+            if sides[1] { seed((h - 1) * w + x) }
+        }
+        for y in 0..<h {
+            if sides[2] { seed(y * w) }
+            if sides[3] { seed(y * w + w - 1) }
+        }
         var head = 0
         while head < queue.count {
             let i = queue[head]
@@ -66,14 +94,39 @@ enum FloodFill {
 enum Shadow {
     /// Neutral pixels darker than the background (but not by more than `tolerance` in L*) that touch the
     /// background, directly or through other such pixels. These are what a cast shadow looks like; whether they
-    /// go is decided against the subject mask, because a silver or grey object looks the same.
+    /// go is decided against the subject mask, because a silver or grey object looks the same. And a shadow is
+    /// smooth, where printed art is grainy (Rui, 13-Dec-2026, 195012: the rule ate into the grey art at the box's
+    /// bottom edge): a pixel with a grain of `maxRoughness` or more (see `roughness`) is art. Not within 2 pixels of
+    /// the background, where the edge of a shadow meets it, nor next to the object, where its edge blends in.
     static func connectedCandidates(lab: [Lab], foreground fg: [Bool], width w: Int, height h: Int,
-                                    background bg: Lab, maxChroma: Float, tolerance: Float) -> [Bool] {
+                                    background bg: Lab, maxChroma: Float, tolerance: Float,
+                                    maxRoughness: Float = .infinity, faceMinSize: Int = 5000,
+                                    faceMaxDarkness: Float = 8, faceMinChroma: Float = 3) -> [Bool] {
         let n = w * h
         var candidate = [Bool](repeating: false, count: n)
         for i in 0..<n where fg[i] {
             let p = lab[i]
             candidate[i] = p.chroma < maxChroma && p.l < bg.l && p.l > bg.l - tolerance
+        }
+        var art = [Bool](repeating: false, count: n)
+        if maxRoughness.isFinite {
+            let rough = roughness(lab: lab, among: candidate, width: w, height: h, radius: 1)
+            let d = distanceToBackground(fg, width: w, height: h)
+            // Not where the object's own edge blends into the shadow either: that blend is a step, not grain.
+            func besideObject(_ i: Int) -> Bool {
+                let x = i % w, y = i / w
+                for yy in max(0, y - 1)...min(h - 1, y + 1) {
+                    for xx in max(0, x - 1)...min(w - 1, x + 1) where fg[yy * w + xx] && !candidate[yy * w + xx] { return true }
+                }
+                return false
+            }
+            art = (0..<n).map { candidate[$0] && d[$0] > 2 && rough[$0] >= maxRoughness && !besideObject($0) }
+            // Art is a body: what is only a thread (up to 6 px across, the shadow mixed with the box's light edge,
+            // or compression grain beside it) is not kept for it.
+            let core = Morphology.erode(art, width: w, height: h, radius: 3)
+            let body = Morphology.erode(core.map { !$0 }, width: w, height: h, radius: 3).map { !$0 }
+            art = (0..<n).map { art[$0] && body[$0] }
+            for i in 0..<n where art[i] { candidate[i] = false }
         }
         var connected = [Bool](repeating: false, count: n)
         var queue: [Int] = []
@@ -93,7 +146,109 @@ enum Shadow {
                 queue.append(j)
             }
         }
+        // A big piece with no dark part and a colour of its own is a light face of the object, not a shadow: a cast
+        // shadow darkens towards what casts it, and on a neutral background it is grey (197326: the cream face, half
+        // a million pixels, its darkest 5 % at L* 95 on a white of 100, chroma 5.8; the shadows measured, 199200,
+        // 195012, 205216 and the four samples, have their darkest 5 % at 80 or below). A soft, light, grey shadow
+        // with only a thin dark line still goes.
+        var label = [Int32](repeating: -1, count: n)
+        var piece: [Int] = []
+        for s0 in 0..<n where connected[s0] && label[s0] < 0 {
+            piece.removeAll(keepingCapacity: true)
+            piece.append(s0)
+            label[s0] = 0
+            var head2 = 0
+            while head2 < piece.count {
+                let i = piece[head2]
+                head2 += 1
+                let x = i % w
+                for j in [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]
+                where j >= 0 && j < n && connected[j] && label[j] < 0 {
+                    label[j] = 0
+                    piece.append(j)
+                }
+            }
+            guard piece.count >= faceMinSize else { continue }
+            let l = piece.map { lab[$0].l }.sorted()
+            let c = piece.map { lab[$0].chroma }.sorted()
+            if l[l.count / 20] > bg.l - faceMaxDarkness && c[c.count / 2] - bg.chroma >= faceMinChroma {
+                for i in piece { connected[i] = false }
+            }
+        }
         return connected
+    }
+
+    /// The grain of the `among` pixels: how far each one's L* is from the median of its 3 × 3 neighbours like it,
+    /// averaged within `radius` (summed-area tables). A smooth gradient, even a steep one, and a clean edge have
+    /// none: the median follows them; print has it everywhere. Fewer than four such pixels around: 0.
+    static func roughness(lab: [Lab], among m: [Bool], width w: Int, height h: Int, radius r: Int) -> [Float] {
+        let n = w * h
+        var grain = [Double](repeating: 0, count: n)
+        var v = [Float](); v.reserveCapacity(9)
+        for y in 0..<h {
+            for x in 0..<w where m[y * w + x] {
+                v.removeAll(keepingCapacity: true)
+                for yy in max(0, y - 1)...min(h - 1, y + 1) {
+                    for xx in max(0, x - 1)...min(w - 1, x + 1) where m[yy * w + xx] { v.append(lab[yy * w + xx].l) }
+                }
+                v.sort()
+                grain[y * w + x] = Double(abs(lab[y * w + x].l - v[v.count / 2]))
+            }
+        }
+        let W = w + 1
+        var s1 = [Double](repeating: 0, count: W * (h + 1)), c = s1
+        for y in 0..<h {
+            var r1 = 0.0, rc = 0.0
+            for x in 0..<w {
+                let i = y * w + x
+                if m[i] { r1 += grain[i]; rc += 1 }
+                let k = (y + 1) * W + (x + 1)
+                s1[k] = s1[k - W] + r1; c[k] = c[k - W] + rc
+            }
+        }
+        var out = [Float](repeating: 0, count: n)
+        for y in 0..<h {
+            let y0 = max(0, y - r), y1 = min(h, y + r + 1)
+            for x in 0..<w where m[y * w + x] {
+                let x0 = max(0, x - r), x1 = min(w, x + r + 1)
+                func box(_ t: [Double]) -> Double { t[y1 * W + x1] - t[y0 * W + x1] - t[y1 * W + x0] + t[y0 * W + x0] }
+                let count = box(c)
+                guard count >= 4 else { continue }
+                out[y * w + x] = Float(box(s1) / count)
+            }
+        }
+        return out
+    }
+
+    /// For each pixel of `fg`, about how many pixels it is from the nearest pixel that is not (chamfer 3-4).
+    static func distanceToBackground(_ fg: [Bool], width w: Int, height h: Int) -> [Float] {
+        let far = Int32.max / 4
+        var d = fg.map { $0 ? far : 0 }
+        for y in 0..<h {
+            for x in 0..<w where d[y * w + x] > 0 {
+                var v = d[y * w + x]
+                if x > 0 { v = min(v, d[y * w + x - 1] + 3) }
+                if y > 0 {
+                    v = min(v, d[(y - 1) * w + x] + 3)
+                    if x > 0 { v = min(v, d[(y - 1) * w + x - 1] + 4) }
+                    if x < w - 1 { v = min(v, d[(y - 1) * w + x + 1] + 4) }
+                }
+                d[y * w + x] = v
+            }
+        }
+        for y in stride(from: h - 1, through: 0, by: -1) {
+            for x in stride(from: w - 1, through: 0, by: -1) where d[y * w + x] > 0 {
+                var v = d[y * w + x]
+                if x < w - 1 { v = min(v, d[y * w + x + 1] + 3) }
+                if y < h - 1 {
+                    v = min(v, d[(y + 1) * w + x] + 3)
+                    if x < w - 1 { v = min(v, d[(y + 1) * w + x + 1] + 4) }
+                    if x > 0 { v = min(v, d[(y + 1) * w + x - 1] + 4) }
+                }
+                d[y * w + x] = v
+            }
+        }
+        return d.map { Float($0) / 3 }
     }
 }
 

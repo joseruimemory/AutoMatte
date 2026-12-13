@@ -38,6 +38,56 @@ final class SyntheticTests: XCTestCase {
         XCTAssertGreaterThan(Check.opaqueShare(r, white), 0.99, "the white at the box's edge stays")
     }
 
+    /// A box cut by the right edge of the photo, its face a cream close to the white (197326), with the subject
+    /// mask on the figure only: three plain sides are a plain background, and the cream face stays.
+    func testABoxCutByOneEdgeKeepsItsLightFace() throws {
+        let box = CGRect(x: 200, y: 40, width: 400, height: 370)          // runs off the right edge
+        let figure = CGRect(x: 300, y: 250, width: 120, height: 120)
+        let img = Draw.image(w, h) { ctx in
+            ctx.setFillColor(Draw.rgb(0.97, 0.94, 0.90))
+            ctx.fill(box)
+            ctx.setFillColor(Draw.rgb(0.8, 0.2, 0.15))
+            ctx.fill(figure)
+        }
+        let r = try Matte(options: options, maskProvider: FakeMask { Draw.mask($0, $1, [figure]) }).process(img)
+        XCTAssertEqual(r.mode, .uniform, "three plain sides are a plain background")
+        let cream = (60..<230).flatMap { y in (220..<580).map { y * self.w + $0 } }
+        XCTAssertGreaterThan(Check.opaqueShare(r, cream), 0.99, "the cream face stays")
+    }
+
+    /// Grainy grey art along a box's bottom edge, a smooth cast shadow under it, and the subject mask unsure of the
+    /// bottom of the box (195012): the shadow goes, the art stays.
+    func testGreyArtBesideTheShadowStays() throws {
+        let box = CGRect(x: 150, y: 80, width: 300, height: 220)
+        let art = CGRect(x: 220, y: 270, width: 160, height: 30)          // grey, down to the box's bottom edge
+        var img = Draw.image(w, h) { ctx in
+            ctx.setFillColor(Draw.rgb(0.75, 0.15, 0.1))
+            ctx.fill(box)
+            ctx.setFillColor(Draw.rgb(0.45, 0.45, 0.47))
+            ctx.fill(art)
+            for y in 300..<345 {                                           // the shadow, fading into the white
+                let g = 0.62 + 0.38 * CGFloat(y - 300) / 45
+                ctx.setFillColor(Draw.rgb(g, g, g))
+                ctx.fill(CGRect(x: 150, y: y, width: 300, height: 1))
+            }
+        }
+        // Print grain on the art.
+        var seed: UInt32 = 7
+        for y in 270..<300 {
+            for x in 220..<380 {
+                seed = seed &* 1_664_525 &+ 1_013_904_223
+                let d = (Float(seed >> 8) / Float(1 << 24) - 0.5) * 0.12
+                for c in 0..<3 { img.pixels[(y * w + x) * 4 + c] += d }
+            }
+        }
+        let unsure = CGRect(x: 150, y: 80, width: 300, height: 195)       // misses the bottom 25 px of the box
+        let r = try Matte(options: options, maskProvider: FakeMask { Draw.mask($0, $1, [unsure]) }).process(img)
+        let artPixels = (278..<296).flatMap { y in (228..<372).map { y * self.w + $0 } }
+        let shadowPixels = (306..<340).flatMap { y in (160..<440).map { y * self.w + $0 } }
+        XCTAssertGreaterThan(Check.opaqueShare(r, artPixels), 0.98, "the grey art at the bottom edge stays")
+        XCTAssertLessThan(Check.opaqueShare(r, shadowPixels), 0.02, "the shadow goes")
+    }
+
     /// A box on white, cut to its edges: no margin, the photo's own pixels (never enlarged).
     func testTrimmedKeepsThePhotoSizeWithoutMargin() throws {
         let box = CGRect(x: 150, y: 80, width: 300, height: 260)

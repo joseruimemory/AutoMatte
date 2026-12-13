@@ -76,7 +76,7 @@ automatte *.avif -o out/ --json
 | `--margin` | 0.04 | with `--square`: minimum free margin on each side, as a share of the side |
 | `--format` | png | any of `png`, `jpeg`, `avif`, comma separated |
 | `--flatten` | FFFFFF | background colour for JPEG |
-| `--bg-tolerance` | 8 | ΔE below which a pixel reached from the border is background |
+| `--bg-tolerance` | 8 | the most ΔE a pixel reached from the border may be from the background colour; the flood uses less on a clean background (3 on a pure white), following how much the background itself varies |
 | `--shadow-tolerance` | 60 | how much darker than the background (L\*) a cast shadow can be (it may be slightly tinted, chroma below 14) |
 | `--centroid` | off | with `--square`: centre on the alpha centroid instead of the bounding box |
 | `--sku` | | name the output after this SKU (single image only) |
@@ -89,18 +89,25 @@ WebP output is not offered: ImageIO reads WebP but cannot write it, and AutoMatt
 
 ## How it works
 
-**1. What is the background?** The outer two-pixel ring is sampled. If at least 95 % of it is within ΔE 3 of one
-colour (almost always white), the background is *uniform*. Otherwise the subject mask alone is used.
+**1. What is the background?** The outer two-pixel ring is sampled. If at least 95 % of it, or of three of its four
+sides, is within ΔE 3 of one colour (almost always white), the background is *uniform*: an object cut by one edge of
+the photo leaves the other three sides plain. Otherwise the subject mask alone is used, and if part of the border is
+plain and the subject mask keeps much less than the colour does, the image is marked for review.
 
 **2. Uniform background: a hybrid matte.**
 
-- **Colour flood** (`M_flood`): everything the background cannot reach from the border, walking only through pixels
-  within ΔE 8 of the background colour. White *inside* the object stays, because the walk never gets there, and a
+- **Colour flood** (`M_flood`): everything the background cannot reach from the plain sides of the border, walking
+  only through pixels close to the background colour: within ΔE 3 on a clean white, more on a noisy background (three
+  times its spread, up to `--bg-tolerance`). A face of a colour close to white (a cream cover) is not walked into. White *inside* the object stays, because the walk never gets there, and a
   saturated band at the base of a box stays, because it is not background-coloured. This is where Vision alone
   fails: it tends to eat patterned bands at the base of box sets.
 - **Shadow candidates** (`S`): pixels the flood kept that are neutral or slightly tinted (chroma below 14: studio
-  shadows are often a little blue), darker than the background but not by more than the shadow tolerance, and
-  connected to the background.
+  shadows are often a little blue), darker than the background but not by more than the shadow tolerance, smooth,
+  and connected to the background. Smooth because printed art is grainy: a grey drawing at the box's bottom edge,
+  next to the shadow, has grain (how far each pixel is from the median of its neighbours), the shadow has none, so the
+  shadow stops where the drawing starts (on a noisy photo the grain limit rises with the background's noise). And a big
+  candidate piece with no dark part and a tint of its own (a cream cover) is a light face of the box, not a shadow: a
+  cast shadow darkens towards what casts it, and on a white background it is grey.
 - **Subject mask** (`M_vision`): Apple's on-device subject lifting (`VNGenerateForegroundInstanceMaskRequest`), all
   instances merged.
 - **Faces**: rectangles found with full confidence (`VNDetectRectanglesRequest`), a box's front and spine. A face the
@@ -145,7 +152,7 @@ swift test -c release       # the tests (seconds; a debug build takes a couple o
 
 `swift Scripts/make-icon.swift` redraws the icon.
 
-The app is ad-hoc signed, which is fine on your own Mac. To share the binary, sign it with a Developer ID and notarise it.
+The app is signed with the first Developer ID certificate in the keychain (or `AUTOMATTE_SIGN_IDENTITY`), ad hoc without one. The same certificate every time keeps the Accessibility permission across builds. To share the binary, notarise it as well.
 
 ## Tests
 

@@ -73,9 +73,17 @@ public struct Matte {
         let w = source.width, h = source.height, n = source.count
         let lab = ColorMath.labPlane(source)
 
-        // 1. What is the background?
-        let ring = Background.classify(source, lab: lab, ringWidth: 2, tolerance: o.ringTolerance)
-        let uniform = ring.share >= o.uniformShare
+        // 1. What is the background? Plain when almost all the ring is one colour, or three of its sides are: an
+        // object cut by one edge of the photo leaves the other three (Rui, 13-Dec-2026, 197326).
+        let ring = Background.classify(source, lab: lab, ringWidth: 2, tolerance: o.ringTolerance, freeShare: o.uniformShare)
+        let whole = ring.share >= o.uniformShare
+        let free = whole ? [true, true, true, true] : ring.free(o.uniformShare)
+        let freeSides = free.filter { $0 }.count
+        let uniform = whole || freeSides >= 3
+        // The flood's tolerance follows the background: a clean, pure white needs little, so the flood does not run
+        // into a face of a colour close to it (197326's cream, 6–9 ΔE from white); a noisy one gets up to
+        // `backgroundTolerance`.
+        let tolerance = min(o.backgroundTolerance, max(o.ringTolerance, 3 * ring.noise + 1.5))
 
         // 2. The subject mask.
         let photo = source.makeCGImage()
@@ -85,7 +93,7 @@ public struct Matte {
         var cut = source
         if uniform {
             let bgLab = ColorMath.lab(ring.color)
-            var fg = FloodFill.foreground(lab: lab, width: w, height: h, background: bgLab, tolerance: o.backgroundTolerance)
+            var fg = FloodFill.foreground(lab: lab, width: w, height: h, background: bgLab, tolerance: tolerance, from: free)
             // What Vision itself said, before the faces: a big disagreement with the colour cut still asks for a look.
             let visionArea = subject?.reduce(0, +)
             // The flat faces of the box (Rui, 12-Dec-2026, 199200: the subject lifting took Superman in the cover art
@@ -107,8 +115,10 @@ public struct Matte {
                     }
                 }
             }
+            // A noisy photo's shadow is grainy too: the grain limit rises with the background's own noise.
             let shadow = Shadow.connectedCandidates(lab: lab, foreground: fg, width: w, height: h, background: bgLab,
-                                                    maxChroma: o.shadowMaxChroma, tolerance: o.shadowTolerance)
+                                                    maxChroma: o.shadowMaxChroma, tolerance: o.shadowTolerance,
+                                                    maxRoughness: max(o.shadowMaxRoughness, 2.5 * ring.noise))
             var removed = [Bool](repeating: false, count: n)
             if let subject {
                 for i in 0..<n where shadow[i] && subject[i] < 0.5 {
@@ -135,6 +145,14 @@ public struct Matte {
         } else {
             guard let subject else { throw MatteError.nothingFound }
             for i in 0..<n { cut.pixels[i * 4 + 3] = subject[i] }
+            // Part of the border is plain: a subject mask that keeps much less than the colour does asks for a look
+            // (197326 kept a fifth of the box, and nothing said so).
+            if freeSides >= 2 {
+                let fg = FloodFill.foreground(lab: lab, width: w, height: h, background: ColorMath.lab(ring.color),
+                                              tolerance: tolerance, from: free)
+                let colourArea = Float(fg.reduce(0) { $0 + ($1 ? 1 : 0) })
+                if colourArea > 0, subject.reduce(0, +) < 0.75 * colourArea { flags.insert(.masksDisagree) }
+            }
         }
         for i in 0..<n where cut.pixels[i * 4 + 3] <= 0.02 { cut.pixels[i * 4 + 3] = 0 }
         let alpha = (0..<n).map { cut.pixels[$0 * 4 + 3] }
