@@ -53,3 +53,11 @@
 "Ray Gun in the Finder" = "Ray Gun in the Finder";
 "Show AutoMatte" = "Show AutoMatte";
 "Quit AutoMatte" = "Quit AutoMatte";
+"The ray gun needs Accessibility" = "The ray gun needs Accessibility";
+"To know which picture is under the gun, AutoMatte needs the Accessibility permission. Turn AutoMatte on in System Settings › Privacy & Security › Accessibility, then press ⌥⌘Z again." = "To know which picture is under the gun, AutoMatte needs the Accessibility permission. Turn AutoMatte on in System Settings › Privacy & Security › Accessibility, then press ⌥⌘Z again.";
+"Open System Settings" = "Open System Settings";
+"Cancel" = "Cancel";
+"Nothing under the gun (Accessibility did not answer)." = "Nothing under the gun (Accessibility did not answer).";
+"That is not a picture in the Finder." = "That is not a picture in the Finder.";
+"Cut: %@" = "Cut: %@";
+"Ray gun: click a picture in the Finder · Esc to put it down" = "Ray gun: click a picture in the Finder · Esc to put it down";

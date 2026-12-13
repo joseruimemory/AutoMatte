@@ -53,3 +53,11 @@
 "Ray Gun in the Finder" = "Pistola de raios no Finder";
 "Show AutoMatte" = "Mostrar o AutoMatte";
 "Quit AutoMatte" = "Sair do AutoMatte";
+"The ray gun needs Accessibility" = "A pistola precisa da Acessibilidade";
+"To know which picture is under the gun, AutoMatte needs the Accessibility permission. Turn AutoMatte on in System Settings › Privacy & Security › Accessibility, then press ⌥⌘Z again." = "Para saber que imagem está debaixo da mira, o AutoMatte precisa da autorização de Acessibilidade. Liga o AutoMatte em Definições do Sistema › Privacidade e segurança › Acessibilidade e carrega outra vez em ⌥⌘Z.";
+"Open System Settings" = "Abrir as Definições do Sistema";
+"Cancel" = "Cancelar";
+"Nothing under the gun (Accessibility did not answer)." = "Nada debaixo da mira (a Acessibilidade não respondeu).";
+"That is not a picture in the Finder." = "Isso não é uma imagem do Finder.";
+"Cut: %@" = "Recortada: %@";
+"Ray gun: click a picture in the Finder · Esc to put it down" = "Pistola de raios: clica numa imagem do Finder · Esc para a pousar";
