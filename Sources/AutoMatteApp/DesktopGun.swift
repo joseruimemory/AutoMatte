@@ -151,7 +151,7 @@ final class DesktopGun: ObservableObject {
                 Self.log.notice("hit: \(url.lastPathComponent, privacy: .public)")
                 AMRaySoundEngine.shared.playZap()
                 AMLaserFX.fireMatteBeam(from: origin, to: point)
-                AMLaserFX.showTelemetryPill(at: point, text: "A recortar: \(url.lastPathComponent)")
+                AMLaserFX.showTelemetryPill(at: point, text: String(format: NSLocalizedString("Cutting: %@", comment: ""), url.lastPathComponent))
                 Store.shared.zap(url)
                 if self.aiming && gen == self.generation {
                     (self.windows.first(where: { $0.frame.contains(point) })?.contentView as? AimView)?
@@ -559,8 +559,8 @@ final class AimView: NSView {
             .font: NSFont.systemFont(ofSize: 11.5, weight: .regular),
             .foregroundColor: muted
         ]
-        let titleStr = "AUTOMATTE · RECORTE PNG" as NSString
-        let hintStr = "Clica numa imagem no Desktop ou Finder · Esc pousa" as NSString
+        let titleStr = NSLocalizedString("AUTOMATTE · PNG CUT-OUT", comment: "") as NSString
+        let hintStr = NSLocalizedString("Click a picture on the Desktop or in Finder · Esc to put it down", comment: "") as NSString
         let titleW = titleStr.size(withAttributes: titleAttrs).width
         let hintW = hintStr.size(withAttributes: hintAttrs).width
         let totalW = 32 + titleW + 16 + hintW + 20

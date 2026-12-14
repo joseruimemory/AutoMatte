@@ -9,6 +9,7 @@ struct MainView: View {
     @State private var targeted = false
     @State private var isMuted = AMRaySoundEngine.shared.isMuted
     @AppStorage(Keys.pageColor) private var pageColor = "DAE8F0"
+    @AppStorage(Keys.formats) private var rawFormats = OutputFormat.png.rawValue
     @AppStorage("previewOnPage") private var onPage = false
 
     var body: some View {
@@ -17,6 +18,8 @@ struct MainView: View {
                 topDeck
                     .overlay(alignment: .bottom) { hairline }
                 chamber
+                    .overlay(alignment: .bottom) { hairline }
+                controlDeck
                     .overlay(alignment: .bottom) { hairline }
                 triggerDeck
             }
@@ -41,7 +44,7 @@ struct MainView: View {
     // MARK: - Top Instrument Strip (40 pt = 2×20 · C1–C4)
 
     private var topDeck: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             ZStack {
                 Circle()
                     .fill(AMTheme.recess)
@@ -66,32 +69,13 @@ struct MainView: View {
                 HStack(spacing: 3) {
                     Image(systemName: "scope")
                         .font(.system(size: 9.5, weight: .semibold))
-                    Text("PISTOLA")
+                    Text("RAY GUN")
                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
                 }
+                .frame(width: 58)
             }
             .buttonStyle(AMKeycapButtonStyle(isActive: gun.aiming, isCompact: true))
-            .help("Pistola de raios no Desktop e Finder (⌥⌘Z)")
-
-            Button {
-                store.rayGun.toggle()
-            } label: {
-                Image(systemName: "wand.and.rays")
-                    .font(.system(size: 10, weight: .semibold))
-            }
-            .buttonStyle(AMKeycapButtonStyle(isActive: store.rayGun, isCompact: true))
-            .disabled(!(store.selected?.isDone ?? false))
-            .help("Ray gun: click a piece of background that stayed to take it away; Option-click brings back what went by mistake. ⌘Z undoes.")
-
-            Button {
-                onPage.toggle()
-            } label: {
-                Image(systemName: onPage ? "square.fill" : "checkerboard.rectangle")
-                    .font(.system(size: 10))
-            }
-            .buttonStyle(AMKeycapButtonStyle(isActive: onPage, isCompact: true))
-            .disabled(store.selected == nil)
-            .help("Show the result on the page colour instead of the checkerboard")
+            .help("Ray gun on Desktop and Finder (⌥⌘Z)")
 
             Button {
                 isMuted.toggle()
@@ -99,9 +83,10 @@ struct MainView: View {
             } label: {
                 Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .font(.system(size: 10))
+                    .frame(width: 14)
             }
             .buttonStyle(AMKeycapButtonStyle(isCompact: true))
-            .help(isMuted ? "Ligar som do raio" : "Silenciar som do raio")
+            .help(LocalizedStringKey(isMuted ? "Unmute ray sound" : "Mute ray sound"))
         }
         .padding(.horizontal, AMTheme.margin)
         .frame(height: 40)
@@ -148,7 +133,141 @@ struct MainView: View {
                     .allowsHitTesting(false)
             }
         }
-        .frame(height: 380)
+        .frame(height: 260)
+    }
+
+    // MARK: - Control Bay (120 pt = 6×20 · alinhamento ao píxel com Shrink Ray e Error Gun)
+    // Row 1 (y = 314...346, 32 pt): 2 teclas C1–C2 (140 pt) + gutter (20 pt) + C3–C4 (140 pt)
+    // Row 2 (y = 362...406, 44 pt): 3 teclas de formato de saída (PNG · JPG · AVIF)
+
+    private var activeFormats: Set<String> {
+        let parts = rawFormats.split(separator: ",").map(String.init)
+        return parts.isEmpty ? [OutputFormat.png.rawValue] : Set(parts)
+    }
+
+    private func toggleFormat(_ format: OutputFormat) {
+        var set = activeFormats
+        if set.contains(format.rawValue) {
+            if set.count > 1 { set.remove(format.rawValue) }
+        } else {
+            set.insert(format.rawValue)
+        }
+        rawFormats = OutputFormat.available.map(\.rawValue).filter { set.contains($0) }.joined(separator: ",")
+    }
+
+    private var controlDeck: some View {
+        let formatKeys: [(OutputFormat, String, String)] = [
+            (.png,  "PNG",  NSLocalizedString("Transp.", comment: "")),
+            (.jpeg, "JPG",  NSLocalizedString("Solid", comment: "")),
+            (.avif, "AVIF", NSLocalizedString("Transp.", comment: ""))
+        ]
+        return VStack(spacing: 0) {
+            Spacer().frame(height: 14)
+
+            HStack(spacing: AMTheme.gutter) {
+                Button {
+                    onPage.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(onPage ? AMTheme.rayAmber : AMTheme.hairlineStrong)
+                            .frame(width: 5.5, height: 5.5)
+                        Text(LocalizedStringKey(onPage ? "PAGE COLOUR" : "CHECKERBOARD"))
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .tracking(0.5)
+                            .foregroundColor(onPage ? AMTheme.ink : AMTheme.inkSoft)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(width: AMTheme.twoColWidth, height: 32)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(onPage ? AMTheme.card : AMTheme.recess.opacity(0.7))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(onPage ? AMTheme.ink : AMTheme.hairlineStrong, lineWidth: onPage ? 1.15 : 0.75)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("Show the result on the page colour instead of the checkerboard")
+
+                Button {
+                    store.rayGun.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(store.rayGun ? AMTheme.rayVermilion : AMTheme.hairlineStrong)
+                            .frame(width: 5.5, height: 5.5)
+                        Text("TOUCH UP")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .tracking(0.5)
+                            .foregroundColor(store.rayGun ? AMTheme.ink : AMTheme.inkSoft)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(width: AMTheme.twoColWidth, height: 32)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(store.rayGun ? AMTheme.card : AMTheme.recess.opacity(0.7))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(store.rayGun ? AMTheme.ink : AMTheme.hairlineStrong, lineWidth: store.rayGun ? 1.15 : 0.75)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(!(store.selected?.isDone ?? false))
+                .opacity((store.selected?.isDone ?? false) ? 1.0 : 0.45)
+                .help("Ray gun: click a piece of background that stayed to take it away; Option-click brings back what went by mistake. ⌘Z undoes.")
+            }
+
+            Spacer().frame(height: 16)
+
+            HStack(spacing: 12) {
+                ForEach(formatKeys, id: \.0.rawValue) { fmt, title, sub in
+                    let isSelected = activeFormats.contains(fmt.rawValue)
+                    let available = OutputFormat.available.contains(fmt)
+                    Button {
+                        toggleFormat(fmt)
+                    } label: {
+                        VStack(spacing: 2) {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(isSelected ? AMTheme.rayVermilion : AMTheme.hairlineStrong)
+                                    .frame(width: 5, height: 5)
+                                Text(title)
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .tracking(0.6)
+                                    .foregroundColor(isSelected ? AMTheme.ink : AMTheme.inkSoft)
+                            }
+                            Text(sub)
+                                .font(.system(size: 8.5, design: .monospaced))
+                                .foregroundColor(AMTheme.inkMuted)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(isSelected ? AMTheme.card : AMTheme.recess.opacity(0.85))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(isSelected ? AMTheme.ink : AMTheme.hairlineStrong, lineWidth: isSelected ? 1.25 : 0.75)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!available)
+                    .opacity(available ? 1.0 : 0.35)
+                }
+            }
+
+            Spacer().frame(height: 14)
+        }
+        .padding(.horizontal, AMTheme.margin)
+        .frame(height: 120)
     }
 
     // MARK: - Bottom Telemetry (C1–C2) + Vermilion Action Trigger (C3–C4) · 60 pt = 3×20
@@ -157,7 +276,7 @@ struct MainView: View {
         HStack(spacing: AMTheme.gutter) {
             VStack(alignment: .leading, spacing: 2) {
                 if let item = store.selected {
-                    Text(item.savedTo != nil ? "GRAVADO" : (item.isDone ? "SAÍDA" : "ESTADO"))
+                    Text(LocalizedStringKey(item.savedTo != nil ? "SAVED" : (item.isDone ? "OUTPUT" : "STATUS")))
                         .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
                         .tracking(0.9)
                         .foregroundColor(item.savedTo != nil ? AMTheme.plasmaMint : AMTheme.inkMuted)
@@ -187,11 +306,11 @@ struct MainView: View {
                             .truncationMode(.middle)
                     }
                 } else {
-                    Text("MODO")
+                    Text("MODE")
                         .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
                         .tracking(0.9)
                         .foregroundColor(AMTheme.inkMuted)
-                    Text("PNG transparente")
+                    Text("Transparent PNG")
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                         .foregroundColor(AMTheme.ink)
                         .lineLimit(1)
@@ -213,7 +332,7 @@ struct MainView: View {
                         Button {
                             store.stop()
                         } label: {
-                            Text("PARAR")
+                            Text("STOP")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(AMZapTriggerButtonStyle())
@@ -224,7 +343,7 @@ struct MainView: View {
                             HStack(spacing: 5) {
                                 Image(systemName: "square.and.arrow.down")
                                     .font(.system(size: 11, weight: .bold))
-                                Text("GRAVAR")
+                                Text("SAVE")
                             }
                             .frame(maxWidth: .infinity)
                         }
@@ -239,7 +358,7 @@ struct MainView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "scope")
                                 .font(.system(size: 11, weight: .bold))
-                            Text("PISTOLA")
+                            Text("RAY GUN")
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -276,36 +395,38 @@ private struct SilentEmptyChamber: View {
     let targeted: Bool
 
     var body: some View {
-        VStack(spacing: 16) {
-            // Mira óptica de máscara / recorte (assinatura visual do Mk.I Optical Masker)
+        VStack(spacing: 14) {
+            // Mira óptica de máscara / recorte (84 × 84 pt — idêntica ao píxel nas 3 apps)
             ZStack {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(
                         targeted ? AMTheme.rayAmber : AMTheme.hairlineStrong,
                         lineWidth: targeted ? 1.5 : 1
                     )
-                    .frame(width: 96, height: 96)
+                    .frame(width: 82, height: 82)
 
                 Circle()
                     .strokeBorder(
                         targeted ? AMTheme.rayVermilion : AMTheme.hairlineStrong,
                         style: StrokeStyle(lineWidth: 1, dash: [4, 4])
                     )
-                    .frame(width: 62, height: 62)
+                    .frame(width: 54, height: 54)
 
-                Rectangle().fill(AMTheme.hairlineStrong).frame(width: 112, height: 1)
-                Rectangle().fill(AMTheme.hairlineStrong).frame(width: 1, height: 112)
+                Rectangle().fill(AMTheme.hairlineStrong).frame(width: 84, height: 1)
+                Rectangle().fill(AMTheme.hairlineStrong).frame(width: 1, height: 84)
 
                 Circle()
                     .fill(targeted ? AMTheme.rayVermilion : AMTheme.inkMuted.opacity(0.55))
                     .frame(width: 6, height: 6)
             }
+            .frame(width: 84, height: 84)
             .scaleEffect(targeted ? 1.06 : 1.0)
             .animation(.spring(response: 0.25, dampingFraction: 0.65), value: targeted)
 
-            Text("PNG transparente · recorte exacto")
+            Text("Transparent PNG · exact cut")
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundColor(AMTheme.inkMuted)
+                .frame(height: 14)
 
             HStack(spacing: 8) {
                 Button {
@@ -314,17 +435,17 @@ private struct SilentEmptyChamber: View {
                     HStack(spacing: 4) {
                         Image(systemName: "scope")
                             .font(.system(size: 9.5, weight: .semibold))
-                        Text("Pistola (⌥⌘Z)")
+                        Text("Ray Gun (⌥⌘Z)")
                     }
                 }
                 .buttonStyle(AMKeycapButtonStyle(isActive: gun.aiming, isCompact: true))
 
-                Button("Escolher…") {
+                Button("Choose…") {
                     store.openFilePicker()
                 }
                 .buttonStyle(AMKeycapButtonStyle(isCompact: true))
 
-                Button("Colar (⌘V)") {
+                Button("Paste (⌘V)") {
                     store.pasteFromClipboard()
                 }
                 .buttonStyle(AMKeycapButtonStyle(isCompact: true))
@@ -439,7 +560,7 @@ struct ItemView: View {
         switch item.state {
         case .queued, .working:
             HStack {
-                Text("A recortar…")
+                Text("Cutting…")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundColor(AMTheme.inkMuted)
                 Spacer()
@@ -477,7 +598,7 @@ struct ItemView: View {
                         Text("SKU")
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
                             .foregroundColor(AMTheme.inkMuted)
-                        TextField("Código SKU", text: Binding(get: { item.sku }, set: { store.setSku($0, for: item.id) }))
+                        TextField("SKU code", text: Binding(get: { item.sku }, set: { store.setSku($0, for: item.id) }))
                             .textFieldStyle(.roundedBorder)
                             .controlSize(.small)
                             .disabled(item.busy)
@@ -501,14 +622,14 @@ struct StatusBadge: View {
         if flags.isEmpty {
             HStack(spacing: 4) {
                 Circle().fill(AMTheme.plasmaMint).frame(width: 6, height: 6)
-                Text("PRONTO")
+                Text("READY")
                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                     .foregroundColor(AMTheme.plasmaMint)
             }
         } else {
             HStack(spacing: 4) {
                 Circle().fill(AMTheme.rayAmber).frame(width: 6, height: 6)
-                Text("VERIFICAR")
+                Text("CHECK")
                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                     .foregroundColor(AMTheme.rayAmber)
             }

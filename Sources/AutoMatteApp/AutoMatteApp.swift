@@ -39,12 +39,12 @@ struct AutoMatteApp: App {
             }
 
             CommandGroup(after: .pasteboard) {
-                Button("Colar Foto") { store.pasteFromClipboard() }
+                Button("Paste Photo") { store.pasteFromClipboard() }
                     .keyboardShortcut("v", modifiers: .command)
             }
 
             CommandMenu("Dev") {
-                Button(AMGridDebug.shared.isVisible ? "Esconder Grelha (DIN A6 · C1–C4)" : "Mostrar Grelha (DIN A6 · C1–C4)") {
+                Button(LocalizedStringKey(AMGridDebug.shared.isVisible ? "Hide Grid (DIN A6 · C1–C4)" : "Show Grid (DIN A6 · C1–C4)")) {
                     AMGridDebug.shared.isVisible.toggle()
                 }
                 .keyboardShortcut("g", modifiers: [.command, .option])

@@ -38,11 +38,13 @@ telemetry, no downloaded models.
   The image is cut to the object again, the outputs are written again (and saved again if they had been saved), and
   ⌘Z undoes each shot. While you aim, a loupe beside the sight shows the result four times larger.
 - **Ray gun in the Finder**, as AppZapper's: ⌥⌘Z, or the scope in the menu bar, puts the gun in the pointer over every
-  screen; click a picture on the Desktop or in a Finder window, and its background goes, with the PNG beside it (named
+  screen; click a picture on the Desktop or in any Finder view (Icons, List, Columns, or Gallery preview), and its background goes, with the PNG beside it (named
   after the SKU; nothing of yours is replaced, a name already taken gets «-AutoMatte»). Esc, a right click or ⌥⌘Z put
   it down. macOS asks once for the Accessibility permission, to know which file is under the gun (with the ad-hoc
   signature of a local build, it may ask again after each build). The app stays in the menu bar when its window is
   closed; quit it from there or with ⌘Q.
+- **Modular instrument deck (DIN A6 · 340 × 480 pt):** toggle checkerboard vs. page colour, touch-up mode, output formats (`PNG`, `JPG`, `AVIF`), or paste directly from the clipboard (`⌘V`) from the main window. Toggle the alignment grid under **Dev › Show Grid (`⌥⌘G`)**.
+- Part of the **Arsenal Ray Guns** family of native macOS micro-apps alongside [ShrinkRay](https://github.com/joseruimemory/ShrinkRay) and [ErrorGun](https://github.com/joseruimemory/ErrorGun).
 - Folders can be dropped too: the images inside them join the queue. **Stop** (⌘.) drops the images still waiting.
 - A badge says **Ready** or **Check**. Check means one of these happened:
   - on the square canvas, the object is too wide or too tall to reach the target area inside the minimum margin, so it
