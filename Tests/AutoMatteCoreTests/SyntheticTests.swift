@@ -260,11 +260,13 @@ final class NamingTests: XCTestCase {
 
     func testOutputName() {
         let amazon = URL(fileURLWithPath: "/x/81Hf37YX6ML._SL1500_.jpg.avif")
-        XCTAssertEqual(OutputNaming.outputName(for: amazon, format: .png), "81Hf37YX6ML.png")
+        XCTAssertEqual(OutputNaming.outputName(for: amazon, format: .png), "81Hf37YX6ML._SL1500_.png")
         XCTAssertEqual(OutputNaming.outputName(for: amazon, sku: " 204512 ", format: .jpeg), "204512.jpg")
         XCTAssertEqual(OutputNaming.outputName(for: amazon, sku: "../20/45:12", format: .png), "204512.png")
-        XCTAssertEqual(OutputNaming.outputName(for: amazon, sku: "/", format: .png), "81Hf37YX6ML.png")
+        XCTAssertEqual(OutputNaming.outputName(for: amazon, sku: "/", format: .png), "81Hf37YX6ML._SL1500_.png")
         XCTAssertEqual(OutputNaming.outputName(for: URL(fileURLWithPath: "/x/205065.jpg.avif"), format: .jpeg), "205065.jpg")
+        XCTAssertEqual(OutputNaming.outputName(for: URL(fileURLWithPath: "/x/foto.v2.final.png"), format: .png), "foto.v2.final.png")
+        XCTAssertEqual(OutputNaming.baseName(of: "foto.v2.final.png"), "foto.v2.final")
     }
 
     func testOptionsAreValidated() {

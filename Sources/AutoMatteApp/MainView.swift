@@ -27,13 +27,14 @@ struct MainView: View {
 
             AMMatteGrainOverlay()
 
+            #if DEBUG
             // Grelha de desenvolvimento DIN A6 · C1–C4 (Dev › Mostrar Grelha · ⌥⌘G)
             AMDebugGridOverlay()
+            #endif
         }
         .frame(width: AMTheme.windowWidth, height: AMTheme.windowHeight)
         .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
             load(providers)
-            return true
         }
     }
 
@@ -80,6 +81,7 @@ struct MainView: View {
             Button {
                 isMuted.toggle()
                 AMRaySoundEngine.shared.isMuted = isMuted
+                if !isMuted { AMRaySoundEngine.shared.playClick() }
             } label: {
                 Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .font(.system(size: 10))
@@ -93,37 +95,32 @@ struct MainView: View {
     }
 
     private var statusLEDColor: Color {
-        if store.selected?.busy == true || store.hasQueued {
+        if store.selected?.busy == true || store.selected?.isWorking == true {
             return AMTheme.rayVermilion
         }
         if let item = store.selected {
             switch item.state {
-            case .working, .queued: return AMTheme.rayAmber
-            case .done: return item.flags.isEmpty ? AMTheme.plasmaMint : AMTheme.rayAmber
-            case .failed: return AMTheme.rayVermilion
+            case .armed, .queued: return AMTheme.rayAmber
+            case .working, .failed: return AMTheme.rayVermilion
+            case .done:
+                if store.needsZap || !item.flags.isEmpty { return AMTheme.rayAmber }
+                return AMTheme.plasmaMint
             }
         }
         return AMTheme.inkMuted.opacity(0.45)
     }
 
-    // MARK: - Center Optical Masking Chamber (380 pt = 19×20 · C1–C4)
+    // MARK: - Center Optical Masking Chamber (260 pt · alinhado ao píxel do Arsenal)
 
     private var chamber: some View {
         ZStack {
             AMTheme.chamberGradient
 
-            VStack(spacing: 0) {
-                if let item = store.selected {
-                    ItemView(item: item, onPage: onPage, page: Hex.color(pageColor))
-                        .id(item.id)
-                } else {
-                    SilentEmptyChamber(targeted: targeted)
-                }
-
-                if store.items.count > 1 {
-                    QueueStrip()
-                        .overlay(alignment: .top) { hairline }
-                }
+            if let item = store.selected {
+                ItemView(item: item, onPage: onPage, page: Hex.color(pageColor), peekingOriginal: $store.peekingOriginal)
+                    .id(item.id)
+            } else {
+                SilentEmptyChamber(targeted: targeted)
             }
 
             if targeted {
@@ -132,13 +129,17 @@ struct MainView: View {
                     .padding(10)
                     .allowsHitTesting(false)
             }
+
+            if store.showChamberFlash {
+                AMChamberFlash()
+                    .id(store.flashID)
+                    .allowsHitTesting(false)
+            }
         }
         .frame(height: 260)
     }
 
-    // MARK: - Control Bay (120 pt = 6×20 · alinhamento ao píxel com Shrink Ray e Error Gun)
-    // Row 1 (y = 314...346, 32 pt): 2 teclas C1–C2 (140 pt) + gutter (20 pt) + C3–C4 (140 pt)
-    // Row 2 (y = 362...406, 44 pt): 3 teclas de formato de saída (PNG · JPG · AVIF)
+    // MARK: - Control Bay (120 pt = 6×20 · alinhamento ao píxel do Arsenal)
 
     private var activeFormats: Set<String> {
         let parts = rawFormats.split(separator: ",").map(String.init)
@@ -152,7 +153,11 @@ struct MainView: View {
         } else {
             set.insert(format.rawValue)
         }
-        rawFormats = OutputFormat.available.map(\.rawValue).filter { set.contains($0) }.joined(separator: ",")
+        let nextRaw = OutputFormat.available.map(\.rawValue).filter { set.contains($0) }.joined(separator: ",")
+        guard nextRaw != rawFormats else { return }
+        rawFormats = nextRaw
+        AMRaySoundEngine.shared.playClick()
+        store.reencodeSelectedFormats()
     }
 
     private var controlDeck: some View {
@@ -167,6 +172,7 @@ struct MainView: View {
             HStack(spacing: AMTheme.gutter) {
                 Button {
                     onPage.toggle()
+                    AMRaySoundEngine.shared.playClick()
                 } label: {
                     HStack(spacing: 6) {
                         Circle()
@@ -195,6 +201,7 @@ struct MainView: View {
 
                 Button {
                     store.rayGun.toggle()
+                    AMRaySoundEngine.shared.playClick()
                 } label: {
                     HStack(spacing: 6) {
                         Circle()
@@ -273,109 +280,69 @@ struct MainView: View {
     // MARK: - Bottom Telemetry (C1–C2) + Vermilion Action Trigger (C3–C4) · 60 pt = 3×20
 
     private var triggerDeck: some View {
-        HStack(spacing: AMTheme.gutter) {
+        let isWorking = store.selected?.isWorking == true || store.selected?.busy == true
+        let isDone = store.selected?.isDone == true
+        let lifetimeLabel: String = {
+            if store.lifetimeCuts == 0 { return NSLocalizedString("Ready", comment: "") }
+            let key = store.lifetimeCuts == 1 ? "%d cut" : "%d cuts"
+            return String(format: NSLocalizedString(key, comment: ""), store.lifetimeCuts)
+        }()
+        return HStack(spacing: AMTheme.gutter) {
             VStack(alignment: .leading, spacing: 2) {
-                if let item = store.selected {
-                    Text(LocalizedStringKey(item.savedTo != nil ? "SAVED" : (item.isDone ? "OUTPUT" : "STATUS")))
-                        .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                        .tracking(0.9)
-                        .foregroundColor(item.savedTo != nil ? AMTheme.plasmaMint : AMTheme.inkMuted)
-
-                    if item.savedTo != nil {
-                        Button {
-                            store.revealInFinder(item.id)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 10))
-                                    .foregroundColor(AMTheme.plasmaMint)
-                                Text(item.files.first?.lastPathComponent ?? item.source.lastPathComponent)
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundColor(AMTheme.ink)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .help("Show in Finder")
-                    } else {
-                        Text(item.files.first?.lastPathComponent ?? item.source.lastPathComponent)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(AMTheme.ink)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                } else {
-                    Text("MODE")
-                        .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                        .tracking(0.9)
-                        .foregroundColor(AMTheme.inkMuted)
-                    Text("Transparent PNG")
-                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .foregroundColor(AMTheme.ink)
-                        .lineLimit(1)
-                }
+                Text(LocalizedStringKey(store.needsZap ? "PARAMETERS_LABEL" : (store.statusBanner != nil ? "CUT_LABEL" : "CUTS_LABEL")))
+                    .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                    .tracking(0.9)
+                    .foregroundColor(store.needsZap ? AMTheme.rayAmber : AMTheme.inkMuted)
+                Text(store.statusBanner ?? lifetimeLabel)
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundColor(AMTheme.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
             .frame(width: AMTheme.twoColWidth, alignment: .leading)
 
-            HStack(spacing: 6) {
-                if let item = store.selected {
-                    Button {
-                        store.clear()
-                    } label: {
-                        Image(systemName: "xmark")
+            if store.hasQueued && store.selected?.isWorking == true {
+                Button {
+                    store.stop()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 10, weight: .bold))
+                        Text("STOP")
                     }
-                    .buttonStyle(AMKeycapButtonStyle(isCompact: true))
-                    .help("Clear")
-
-                    if store.hasQueued {
-                        Button {
-                            store.stop()
-                        } label: {
-                            Text("STOP")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(AMZapTriggerButtonStyle())
-                    } else {
-                        Button {
-                            store.save(item.id)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "square.and.arrow.down")
-                                    .font(.system(size: 11, weight: .bold))
-                                Text("SAVE")
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(AMZapTriggerButtonStyle())
-                        .disabled(!item.isDone)
-                        .keyboardShortcut("s", modifiers: .command)
-                    }
-                } else {
-                    Button {
-                        DesktopGun.shared.toggle()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "scope")
-                                .font(.system(size: 11, weight: .bold))
-                            Text("RAY GUN")
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(AMZapTriggerButtonStyle())
+                    .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(AMZapTriggerButtonStyle())
+                .frame(width: AMTheme.twoColWidth)
+            } else {
+                Button {
+                    store.reprocessSelected()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: isWorking ? "sparkles" : "bolt.fill")
+                            .font(.system(size: 11, weight: .bold))
+                        Text(LocalizedStringKey(isWorking ? "CUTTING_BTN" : ((isDone && !store.needsZap) ? "RECUT_BTN" : "ZAP!")))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(AMZapTriggerButtonStyle())
+                .frame(width: AMTheme.twoColWidth)
+                .disabled(!store.canZap)
+                .keyboardShortcut(.return, modifiers: .command)
+                .help("Cut out background (⌘↩)")
             }
-            .frame(width: AMTheme.twoColWidth)
         }
         .padding(.horizontal, AMTheme.margin)
         .frame(height: 60)
     }
 
-    private func load(_ providers: [NSItemProvider]) {
+    private func load(_ providers: [NSItemProvider]) -> Bool {
+        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        guard !fileProviders.isEmpty else { return false }
         let group = DispatchGroup()
         var urls: [URL] = []
         let lock = NSLock()
-        for p in providers {
+        for p in fileProviders {
             group.enter()
             _ = p.loadObject(ofClass: URL.self) { url, _ in
                 if let url { lock.lock(); urls.append(url); lock.unlock() }
@@ -385,10 +352,11 @@ struct MainView: View {
         group.notify(queue: .main) {
             store.add(urls.sorted { $0.lastPathComponent < $1.lastPathComponent })
         }
+        return true
     }
 }
 
-/// Câmara silenciosa padrão do Arsenal Ray Guns (zero texto "Larga aqui as imagens").
+/// Câmara silenciosa padrão do Arsenal Ray Guns.
 private struct SilentEmptyChamber: View {
     @EnvironmentObject var store: Store
     @ObservedObject private var gun = DesktopGun.shared
@@ -396,7 +364,6 @@ private struct SilentEmptyChamber: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            // Mira óptica de máscara / recorte (84 × 84 pt — idêntica ao píxel nas 3 apps)
             ZStack {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(
@@ -456,44 +423,177 @@ private struct SilentEmptyChamber: View {
     }
 }
 
-/// One picture: the photo, the sweep that takes the background away, and the result you drag out.
+/// Câmara com resultado, barra de acções unificada de 40 pt (idêntica ao píxel nas 13 apps) e retoque interactivo.
 struct ItemView: View {
     @EnvironmentObject var store: Store
     @Environment(\.undoManager) private var undoManager
     let item: Item
     let onPage: Bool
     let page: Color
+    @Binding var peekingOriginal: Bool
     @State private var sweep: CGFloat = 0
-    @State private var showBefore = false
     @State private var aim: CGPoint?
+    @State private var showQueuePopover = false
 
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
                 stage
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(AMTheme.hairlineStrong, lineWidth: 0.75))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(AMTheme.hairlineStrong, lineWidth: 0.75))
+                    .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+                    .padding(14)
+
                 if case .working = item.state { ProgressView().controlSize(.regular) }
                 if item.busy { ProgressView().controlSize(.regular) }
+
+                if let failMsg = item.failureMessage {
+                    VStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundColor(AMTheme.rayVermilion)
+                        Text(failMsg)
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundColor(.white)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(3)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.black.opacity(0.76)))
+                    .padding(24)
+                }
+
+                // Top-left floating telemetry pill (idêntica ao Mono Ray / Error Ray / Bit Ray)
+                VStack {
+                    HStack {
+                        if let badge = stageBadge {
+                            HStack(spacing: 5) {
+                                if let dot = badge.dot {
+                                    Circle().fill(dot).frame(width: 5, height: 5)
+                                }
+                                Text(badge.text)
+                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .foregroundColor(.white)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(Color.black.opacity(0.68)))
+                        }
+                        Spacer()
+                    }
+                    Spacer()
+                }
+                .padding(22)
+                .allowsHitTesting(false)
             }
-            .padding(.horizontal, AMTheme.margin)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            metaStrip
-                .padding(.horizontal, AMTheme.margin)
-                .frame(height: item.isDone && !item.hasSkuInName ? 60 : 40)
-                .background(AMTheme.chassis.opacity(0.6))
-                .overlay(alignment: .top) {
-                    Rectangle().fill(AMTheme.hairline).frame(height: 1)
+            // Bottom 40 pt chamber action strip — altura fixa, zero saltos de layout
+            HStack(spacing: 5) {
+                Text(item.savedFiles.first?.lastPathComponent ?? item.files.first?.lastPathComponent ?? item.source.lastPathComponent)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(AMTheme.inkSoft)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    showQueuePopover.toggle()
+                } label: {
+                    Image(systemName: "square.stack")
                 }
+                .buttonStyle(AMKeycapButtonStyle(isActive: showQueuePopover, isCompact: true))
+                .disabled(store.items.count <= 1)
+                .help(String(format: NSLocalizedString("Queue (%d)", comment: ""), store.items.count))
+                .popover(isPresented: $showQueuePopover, arrowEdge: .top) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(String(format: NSLocalizedString("QUEUE · %d", comment: ""), store.items.count))
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .tracking(0.8)
+                            .foregroundColor(AMTheme.inkMuted)
+                        QueueStrip()
+                            .frame(maxWidth: 280)
+                    }
+                    .padding(10)
+                }
+
+                Button {
+                    store.togglePeekOriginal()
+                } label: {
+                    Text(LocalizedStringKey(peekingOriginal ? "CUT" : "ORIG"))
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                }
+                .buttonStyle(AMKeycapButtonStyle(isActive: peekingOriginal, isCompact: true))
+                .disabled(!item.isDone)
+                .help("Compare with original (Space)")
+
+                Button {
+                    store.copyCurrentToClipboard()
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }
+                .buttonStyle(AMKeycapButtonStyle(isCompact: true))
+                .disabled(!item.isDone)
+                .help("Copy image (⌘C)")
+
+                Button {
+                    store.saveCurrent()
+                } label: {
+                    Image(systemName: item.savedTo != nil ? "checkmark.circle.fill" : "square.and.arrow.down")
+                        .foregroundColor(item.savedTo != nil ? AMTheme.plasmaMint : nil)
+                }
+                .buttonStyle(AMKeycapButtonStyle(isCompact: true))
+                .disabled(!item.isDone)
+                .help(LocalizedStringKey(item.savedTo != nil
+                                         ? "Saved · click to show in Finder"
+                                         : "Save beside original (⌘S) · ⌥-click Save As…"))
+
+                Button {
+                    store.clear()
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(AMKeycapButtonStyle(isCompact: true))
+                .help("Clear chamber (⌘⌫)")
+            }
+            .padding(.horizontal, AMTheme.margin)
+            .frame(height: 40)
+            .background(AMTheme.chassis.opacity(0.65))
+            .overlay(alignment: .top) {
+                Rectangle().fill(AMTheme.hairline).frame(height: 1)
+            }
         }
-        .onAppear { if item.isDone { sweep = 1 } }
+        .onAppear { sweep = item.isDone ? 1 : 0 }
         .onChange(of: item.isDone) { _, done in
-            guard done else { return }
-            withAnimation(.easeInOut(duration: 0.9)) { sweep = 1 }
+            if done {
+                withAnimation(.easeInOut(duration: 0.9)) { sweep = 1 }
+            } else {
+                sweep = 0
+            }
         }
+    }
+
+    private var stageBadge: (dot: Color?, text: String)? {
+        if item.failureMessage != nil {
+            return (AMTheme.rayVermilion, NSLocalizedString("ERROR_BADGE", comment: ""))
+        }
+        if item.isArmed || item.isQueued {
+            return (AMTheme.rayAmber, NSLocalizedString("ORIGINAL", comment: ""))
+        }
+        if item.isDone, let res = item.result {
+            if peekingOriginal {
+                return (nil, NSLocalizedString("ORIGINAL", comment: ""))
+            }
+            if store.needsZap {
+                return (AMTheme.rayAmber, NSLocalizedString("CHANGED · ZAP", comment: ""))
+            }
+            let w = Int(res.size.width), h = Int(res.size.height)
+            let dot: Color? = item.flags.isEmpty ? nil : AMTheme.rayAmber
+            return (dot, "\(NSLocalizedString(item.flags.isEmpty ? "READY" : "CHECK", comment: "")) · \(w)×\(h)")
+        }
+        return nil
     }
 
     private var stage: some View {
@@ -505,17 +605,17 @@ struct ItemView: View {
                         .onDrag { provider() }
                         .help("Drag the result out")
                 }
-                if let original = item.original, sweep < 1 || showBefore {
+                if let original = item.original, sweep < 1 || peekingOriginal {
                     ZStack {
                         Color(white: 1)
                         Image(nsImage: original).resizable().interpolation(.high).scaledToFit()
                     }
                     .mask(alignment: .trailing) {
-                        Rectangle().frame(width: showBefore ? g.size.width : g.size.width * (1 - sweep))
+                        Rectangle().frame(width: peekingOriginal ? g.size.width : g.size.width * (1 - sweep))
                     }
                     .allowsHitTesting(false)
                 }
-                if store.rayGun, item.isDone, let result = item.result {
+                if store.rayGun, item.isDone, !peekingOriginal, let result = item.result {
                     Color.clear
                         .contentShape(Rectangle())
                         .onTapGesture(coordinateSpace: .local) { p in
@@ -556,94 +656,17 @@ struct ItemView: View {
         }
     }
 
-    @ViewBuilder private var metaStrip: some View {
-        switch item.state {
-        case .queued, .working:
-            HStack {
-                Text("Cutting…")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(AMTheme.inkMuted)
-                Spacer()
-            }
-        case .failed(let message):
-            HStack(spacing: 6) {
-                Image(systemName: "xmark.octagon.fill").foregroundColor(AMTheme.rayVermilion)
-                Text(message).font(.system(size: 10, design: .monospaced)).foregroundColor(AMTheme.rayVermilion).lineLimit(1)
-                Spacer()
-            }
-        case .done:
-            VStack(spacing: 5) {
-                HStack(spacing: 6) {
-                    StatusBadge(flags: item.flags)
-                    Text("\(Int(item.result?.size.width ?? 0))×\(Int(item.result?.size.height ?? 0)) px")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(AMTheme.inkMuted)
-                        .monospacedDigit()
-                    Spacer()
-                    Button {} label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "eye").font(.system(size: 9.5))
-                            Text("ORIG").font(.system(size: 9, weight: .semibold, design: .monospaced))
-                        }
-                    }
-                    .buttonStyle(AMKeycapButtonStyle(isActive: showBefore, isCompact: true))
-                    .help("Hold to see the original")
-                    .simultaneousGesture(DragGesture(minimumDistance: 0)
-                        .onChanged { _ in showBefore = true }
-                        .onEnded { _ in showBefore = false })
-                }
-
-                if !item.hasSkuInName {
-                    HStack(spacing: 6) {
-                        Text("SKU")
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .foregroundColor(AMTheme.inkMuted)
-                        TextField("SKU code", text: Binding(get: { item.sku }, set: { store.setSku($0, for: item.id) }))
-                            .textFieldStyle(.roundedBorder)
-                            .controlSize(.small)
-                            .disabled(item.busy)
-                            .onSubmit { store.save(item.id) }
-                    }
-                }
-            }
-        }
-    }
-
     private func provider() -> NSItemProvider {
         let current = store.items.first { $0.id == item.id }?.files.first
         return current.flatMap { NSItemProvider(contentsOf: $0) } ?? NSItemProvider()
     }
 }
 
-struct StatusBadge: View {
-    let flags: [MatteResult.Flag]
-
+private struct AMChamberFlash: View {
+    @State private var opacity: Double = 0.36
     var body: some View {
-        if flags.isEmpty {
-            HStack(spacing: 4) {
-                Circle().fill(AMTheme.plasmaMint).frame(width: 6, height: 6)
-                Text("READY")
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    .foregroundColor(AMTheme.plasmaMint)
-            }
-        } else {
-            HStack(spacing: 4) {
-                Circle().fill(AMTheme.rayAmber).frame(width: 6, height: 6)
-                Text("CHECK")
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    .foregroundColor(AMTheme.rayAmber)
-            }
-            .help(flags.map(Self.explain).joined(separator: "\n"))
-        }
-    }
-
-    static func explain(_ f: MatteResult.Flag) -> String {
-        switch f {
-        case .scaleLimited: return NSLocalizedString("Too wide or tall for the target area: scaled down to keep the margin.", comment: "")
-        case .masksDisagree: return NSLocalizedString("The colour cut and the subject detection disagree: look at the edges.", comment: "")
-        case .touchesEdge: return NSLocalizedString("The object runs off the edge of the photo: part of it may be missing.", comment: "")
-        case .noSubject: return NSLocalizedString("No subject found: a shadow on the floor may have stayed.", comment: "")
-        }
+        Rectangle().fill(Color.white.opacity(0.42)).opacity(opacity)
+            .onAppear { withAnimation(.easeOut(duration: 0.22)) { opacity = 0 } }
     }
 }
 
@@ -678,15 +701,14 @@ struct QueueStrip: View {
                     .help(item.source.lastPathComponent)
                 }
             }
-            .padding(.horizontal, AMTheme.margin)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
         }
-        .frame(height: 60)
-        .background(AMTheme.chassis.opacity(0.6))
     }
 
     @ViewBuilder private func dot(_ item: Item) -> some View {
         switch item.state {
+        case .armed: Circle().fill(AMTheme.rayAmber).frame(width: 8, height: 8)
         case .queued: Circle().fill(AMTheme.inkMuted).frame(width: 8, height: 8)
         case .working: ProgressView().controlSize(.mini)
         case .failed: Circle().fill(AMTheme.rayVermilion).frame(width: 8, height: 8)

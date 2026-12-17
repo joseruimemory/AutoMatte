@@ -13,15 +13,10 @@ enum Keys {
     static let centroid = "centerOnCentroid"
     static let formats = "outputFormats"
     static let flatten = "jpegBackground"
-    static let folder = "outputFolder"
-    static let autoSave = "saveAutomatically"
     static let pageColor = "previewPageColor"
 }
 
 enum AppSettings {
-    static let defaultFolder = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("AutoMatte", isDirectory: true)
-
     static func register() {
         let d = MatteOptions()
         UserDefaults.standard.register(defaults: [
@@ -35,15 +30,13 @@ enum AppSettings {
             // PNG by default: the point of the app is a transparent background (Rui, 12-Dec-2026).
             Keys.formats: OutputFormat.png.rawValue,
             Keys.flatten: "FFFFFF",
-            Keys.folder: defaultFolder.path,
-            Keys.autoSave: true,
             Keys.pageColor: "DAE8F0",
         ])
     }
 
     static func reset() {
         for key in [Keys.area, Keys.size, Keys.layout, Keys.margin, Keys.bgTolerance, Keys.shadowTolerance, Keys.centroid,
-                    Keys.formats, Keys.flatten, Keys.folder, Keys.autoSave, Keys.pageColor] {
+                    Keys.formats, Keys.flatten, Keys.pageColor] {
             UserDefaults.standard.removeObject(forKey: key)
         }
     }
@@ -68,12 +61,6 @@ enum AppSettings {
     }
 
     static var flatten: SIMD3<Float> { Hex.rgb(UserDefaults.standard.string(forKey: Keys.flatten)) ?? SIMD3(1, 1, 1) }
-
-    static var folder: URL {
-        URL(fileURLWithPath: UserDefaults.standard.string(forKey: Keys.folder) ?? defaultFolder.path, isDirectory: true)
-    }
-
-    static var autoSave: Bool { UserDefaults.standard.bool(forKey: Keys.autoSave) }
 }
 
 enum Hex {

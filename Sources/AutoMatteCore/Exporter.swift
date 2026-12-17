@@ -69,10 +69,21 @@ public enum OutputNaming {
         return rest.isEmpty || rest.first == "." || rest.first == "_" || rest.first == "-" || rest.first == " " ? String(digits) : nil
     }
 
-    /// The name without any extension: Amazon names such as `81Hf37YX6ML._SL1500_.jpg.avif` → `81Hf37YX6ML`.
+    /// The name without its image extension(s), preserving dots in the stem (e.g. `foto.v2.final.png` → `foto.v2.final`,
+    /// `81Hf37YX6ML._SL1500_.jpg.avif` → `81Hf37YX6ML._SL1500_`).
     public static func baseName(of filename: String) -> String {
-        let base = filename.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? filename
-        return base.isEmpty ? filename : base
+        var url = URL(fileURLWithPath: filename)
+        let first = url.deletingPathExtension().lastPathComponent
+        guard !first.isEmpty, first != filename else { return filename }
+        url = url.deletingPathExtension()
+        while !url.pathExtension.isEmpty,
+              UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true {
+            let next = url.deletingPathExtension()
+            if next.lastPathComponent.isEmpty || next.lastPathComponent == url.lastPathComponent { break }
+            url = next
+        }
+        let stem = url.lastPathComponent
+        return stem.isEmpty ? filename : stem
     }
 
     /// What a typed SKU may hold in a file name: letters, digits, `-` and `_`. No `/`, `:` or `..`.

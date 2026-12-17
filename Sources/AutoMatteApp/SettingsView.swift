@@ -8,12 +8,10 @@ struct SettingsView: View {
     @AppStorage(Keys.layout) private var layout = MatteOptions.Layout.trimmed.rawValue
     @AppStorage(Keys.margin) private var margin = 0.04
     @AppStorage(Keys.bgTolerance) private var bgTolerance = 8.0
-    @AppStorage(Keys.shadowTolerance) private var shadowTolerance = 40.0
+    @AppStorage(Keys.shadowTolerance) private var shadowTolerance = 60.0
     @AppStorage(Keys.centroid) private var centroid = false
     @AppStorage(Keys.formats) private var formats = "png"
     @AppStorage(Keys.flatten) private var flatten = "FFFFFF"
-    @AppStorage(Keys.folder) private var folder = AppSettings.defaultFolder.path
-    @AppStorage(Keys.autoSave) private var autoSave = true
     @AppStorage(Keys.pageColor) private var pageColor = "DAE8F0"
 
     private var square: Bool { layout == MatteOptions.Layout.square.rawValue }
@@ -26,15 +24,15 @@ struct SettingsView: View {
                         Text(label(f))
                     }
                 }
-                ColorPicker("JPEG background", selection: Binding(get: { Hex.color(flatten) }, set: { flatten = Hex.string($0) }),
-                            supportsOpacity: false)
-                LabeledContent("Folder") {
-                    HStack {
-                        Text((folder as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
-                        Button("Choose…") { chooseFolder() }
+                ColorPicker("JPEG background", selection: Binding(
+                    get: { Hex.color(flatten) },
+                    set: {
+                        let next = Hex.string($0)
+                        guard next != flatten else { return }
+                        flatten = next
+                        Store.shared.reencodeSelectedFormats()
                     }
-                }
-                Toggle("Save automatically when the file name starts with a SKU", isOn: $autoSave)
+                ), supportsOpacity: false)
             }
             Section("Size") {
                 Picker("Shape", selection: $layout) {
@@ -86,14 +84,25 @@ struct SettingsView: View {
                             supportsOpacity: false)
             }
             Section {
-                Button("Restore defaults") { AppSettings.reset() }
+                Button("Restore defaults") {
+                    AppSettings.reset()
+                    Store.shared.reencodeSelectedFormats()
+                    Store.shared.markNeedsZap()
+                }
             } footer: {
-                Text("Changes apply to the next image you drop.").foregroundStyle(.secondary)
+                Text("Saves beside the original (⌥-click Save for Save As…).").foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
+        .onChange(of: area) { _, _ in Store.shared.markNeedsZap() }
+        .onChange(of: size) { _, _ in Store.shared.markNeedsZap() }
+        .onChange(of: layout) { _, _ in Store.shared.markNeedsZap() }
+        .onChange(of: margin) { _, _ in Store.shared.markNeedsZap() }
+        .onChange(of: bgTolerance) { _, _ in Store.shared.markNeedsZap() }
+        .onChange(of: shadowTolerance) { _, _ in Store.shared.markNeedsZap() }
+        .onChange(of: centroid) { _, _ in Store.shared.markNeedsZap() }
     }
 
     private func label(_ f: OutputFormat) -> LocalizedStringKey {
@@ -110,16 +119,11 @@ struct SettingsView: View {
             set: { on in
                 var set = Set(formats.split(separator: ",").map(String.init))
                 if on { set.insert(f.rawValue) } else if set.count > 1 { set.remove(f.rawValue) }
-                formats = OutputFormat.allCases.map(\.rawValue).filter(set.contains).joined(separator: ",")
+                let next = OutputFormat.available.map(\.rawValue).filter(set.contains).joined(separator: ",")
+                guard next != formats else { return }
+                formats = next
+                AMRaySoundEngine.shared.playClick()
+                Store.shared.reencodeSelectedFormats()
             })
-    }
-
-    private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.directoryURL = URL(fileURLWithPath: folder)
-        if panel.runModal() == .OK, let url = panel.url { folder = url.path }
     }
 }

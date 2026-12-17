@@ -17,7 +17,7 @@ cp -Rf Resources/en.lproj Resources/pt-PT.lproj "$APP/Contents/Resources/"
 # light and dark, compiled into Assets.car, and the two Dock images for while the app is open). Without it,
 # the app gets the plain icon in Resources/AppIcon.icns.
 if [ -d Resources/Icons/AppIcon.icon ]; then
-  xcrun actool Resources/Icons/AppIcon.icon --compile "$APP/Contents/Resources" --platform macosx \
+  xcrun actool "$PWD/Resources/Icons/AppIcon.icon" --compile "$PWD/$APP/Contents/Resources" --platform macosx \
     --minimum-deployment-target 14.0 --app-icon AppIcon \
     --output-partial-info-plist "$(mktemp -d)/partial.plist" >/dev/null
   cp -f Resources/Icons/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"

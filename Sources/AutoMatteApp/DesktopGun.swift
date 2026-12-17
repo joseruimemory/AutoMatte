@@ -80,14 +80,16 @@ final class DesktopGun: ObservableObject {
         }
         windows.first(where: { $0.frame.contains(NSEvent.mouseLocation) })?.makeKey()
 
-        let esc: (NSEvent) -> Void = { e in
+        let consumeEsc: (NSEvent) -> Bool = { e in
             if e.keyCode == UInt16(kVK_Escape) {
                 Task { @MainActor in DesktopGun.shared.putDown() }
+                return true
             }
+            return false
         }
         keyMonitors = [
-            NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: esc) as Any,
-            NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in esc(e); return e } as Any
+            NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { e in _ = consumeEsc(e) } as Any,
+            NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in consumeEsc(e) ? nil : e } as Any
         ]
         aiming = true
         AMRaySoundEngine.shared.playArm()
@@ -112,7 +114,7 @@ final class DesktopGun: ObservableObject {
                 return NSPoint(x: f.midX, y: f.midY)
             }
         }
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(target) }) ?? NSScreen.main ?? NSScreen.screens[0]
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(target) }) ?? NSScreen.main ?? NSScreen.screens.first else { return target }
         let sf = screen.frame
         let rightCorner = NSPoint(x: sf.maxX - 36, y: sf.minY + 36)
         if hypot(rightCorner.x - target.x, rightCorner.y - target.y) < 260 {
@@ -643,7 +645,7 @@ private enum AMLaserFX {
     }
 
     static func fireMatteBeam(from originScreen: NSPoint, to targetScreen: NSPoint) {
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(targetScreen) }) ?? NSScreen.main ?? NSScreen.screens[0]
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(targetScreen) }) ?? NSScreen.main ?? NSScreen.screens.first else { return }
         let w = makeOverlayWindow(frame: screen.frame)
         guard let root = w.contentView?.layer else { return }
 

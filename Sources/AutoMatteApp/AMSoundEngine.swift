@@ -1,7 +1,7 @@
-import Foundation
 import AVFoundation
+import Foundation
 
-/// Motor sonoro unificado do Arsenal Ray Guns (mola dispersiva física de 40 estágios — preset 05 seco).
+/// Motor sonoro unificado do Arsenal Ray Guns (4 players lazy · mola dispersiva de 40 estágios — preset 05 seco).
 @MainActor
 final class AMRaySoundEngine {
     static let shared = AMRaySoundEngine()
@@ -11,143 +11,176 @@ final class AMRaySoundEngine {
     }
 
     private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
+    private var players: [AVAudioPlayerNode] = []
+    private var nextPlayerIndex = 0
     private let format: AVAudioFormat
-    private var isStarted = false
-
-    private var zapBuffer: AVAudioPCMBuffer?
-    private var armBuffer: AVAudioPCMBuffer?
-    private var holsterBuffer: AVAudioPCMBuffer?
-    private var missBuffer: AVAudioPCMBuffer?
+    private var isSetup = false
+    private var bufferCache: [String: AVAudioPCMBuffer] = [:]
+    private var idleStopTask: Task<Void, Never>?
 
     private init() {
-        let fmt = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
-        self.format = fmt
-        engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: fmt)
-        engine.mainMixerNode.outputVolume = 0.85
-
-        zapBuffer = Self.makeZapBuffer(format: fmt)
-        armBuffer = Self.makeArmBuffer(format: fmt)
-        holsterBuffer = Self.makeHolsterBuffer(format: fmt)
-        missBuffer = Self.makeMissBuffer(format: fmt)
+        self.format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
     }
 
     private func ensureStarted() {
-        guard !isStarted else { return }
-        do {
-            try engine.start()
-            isStarted = true
-        } catch {
-            isStarted = false
+        if !isSetup {
+            for _ in 0..<4 {
+                let p = AVAudioPlayerNode()
+                engine.attach(p)
+                engine.connect(p, to: engine.mainMixerNode, format: format)
+                players.append(p)
+            }
+            engine.mainMixerNode.outputVolume = 0.88
+            isSetup = true
+        }
+        if !engine.isRunning { try? engine.start() }
+        guard engine.isRunning else { return }
+        for p in players where !p.isPlaying { p.play() }
+    }
+
+    private func scheduleIdleStop() {
+        idleStopTask?.cancel()
+        idleStopTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            for p in self.players { p.stop() }
+            if self.engine.isRunning { self.engine.stop() }
         }
     }
 
-    private func play(_ buffer: AVAudioPCMBuffer?) {
-        guard !isMuted, let buffer else { return }
+    private func playCached(_ key: String, build: () -> AVAudioPCMBuffer) {
+        guard !isMuted else { return }
+        idleStopTask?.cancel()
         ensureStarted()
-        guard isStarted else { return }
-        player.stop()
+        guard engine.isRunning else { return }
+        let buffer = bufferCache[key] ?? {
+            let b = build()
+            bufferCache[key] = b
+            return b
+        }()
+        let player = players[nextPlayerIndex]
+        nextPlayerIndex = (nextPlayerIndex + 1) % players.count
         player.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
-        player.play()
+        scheduleIdleStop()
     }
 
-    func playZap()     { play(zapBuffer) }
-    func playArm()     { play(armBuffer) }
-    func playHolster() { play(holsterBuffer) }
-    func playMiss()    { play(missBuffer) }
+    func playArm() { playCached("arm") { Self.makeArmBuffer(format: self.format) } }
+    func playHolster() { playCached("holster") { Self.makeHolsterBuffer(format: self.format) } }
+    func playClick(pitch: Double = 1.0) { playCached(String(format: "click-%.2f", pitch)) { Self.makeClickBuffer(pitch: pitch, format: self.format) } }
+    func playZap(pitch: Double = 1.0) { playCached(String(format: "zap-%.2f", pitch)) { Self.makeZapBuffer(pitch: pitch, format: self.format) } }
+    func playMiss() { playCached("miss") { Self.makeMissBuffer(format: self.format) } }
 
-    /// Preset 05 seco: mola dispersiva de 40 estágios all-pass (cauda firme de 0,44 s).
-    static func makeZapBuffer(format: AVAudioFormat) -> AVAudioPCMBuffer {
-        let sr = format.sampleRate
-        let duration = 0.44
-        let count = Int(sr * duration)
-        let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))!
-        buf.frameLength = AVAudioFrameCount(count)
-        let data = buf.floatChannelData![0]
+    nonisolated static func makeArmBuffer(format: AVAudioFormat) -> AVAudioPCMBuffer {
+        let sr = format.sampleRate, duration = 0.28, count = AVAudioFrameCount(sr * duration)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count)!; buffer.frameLength = count
+        guard let ch = buffer.floatChannelData?[0] else { return buffer }
+        var phase = 0.0, seed: UInt32 = 0x1357_9BDF
+        for i in 0..<Int(count) {
+            let t = Double(i) / sr, p = t / duration
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            let click = (Double(seed >> 8) / Double(1 << 23) - 1.0) * exp(-t * 360.0) * 0.45
+            let freq = (320.0 + 1_380.0 * pow(p, 1.25)) * (1.0 + 0.07 * sin(2 * .pi * 32.0 * t))
+            phase += 2 * .pi * freq / sr
+            let tone = tanh(2.2 * sin(phase)) / tanh(2.2)
+            let env = min(1.0, t / 0.01) * pow(max(0.0, 1.0 - p), 0.55)
+            ch[i] = Float(max(-0.98, min(0.98, tone * env * 0.48 + click)))
+        }
+        return buffer
+    }
 
-        let stages = 40
-        let a: Double = 0.72
-        var xPrev = [Double](repeating: 0, count: stages)
-        var yPrev = [Double](repeating: 0, count: stages)
-        var raw = [Double](repeating: 0, count: count)
+    nonisolated static func makeHolsterBuffer(format: AVAudioFormat) -> AVAudioPCMBuffer {
+        let sr = format.sampleRate, duration = 0.20, count = AVAudioFrameCount(sr * duration)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count)!; buffer.frameLength = count
+        guard let ch = buffer.floatChannelData?[0] else { return buffer }
+        var phase = 0.0, seed: UInt32 = 0x2468_ACE1
+        for i in 0..<Int(count) {
+            let t = Double(i) / sr, p = t / duration
+            phase += 2 * .pi * (1_240.0 * pow(210.0 / 1_240.0, pow(p, 0.85))) / sr
+            let env = min(1.0, t / 0.004) * exp(-t * 15.0)
+            let clickT = abs(t - 0.13)
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            let noise = (Double(seed >> 8) / Double(1 << 23) - 1.0)
+            let latch = clickT < 0.009 ? noise * exp(-clickT * 340.0) * 0.34 : 0.0
+            ch[i] = Float(max(-0.98, min(0.98, sin(phase) * env * 0.40 + latch)))
+        }
+        return buffer
+    }
 
-        for i in 0..<count {
+    nonisolated static func makeClickBuffer(pitch: Double, format: AVAudioFormat) -> AVAudioPCMBuffer {
+        let sr = format.sampleRate, duration = 0.06, count = AVAudioFrameCount(sr * duration)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count)!; buffer.frameLength = count
+        guard let ch = buffer.floatChannelData?[0] else { return buffer }
+        let freq = 700.0 * pitch
+        var seed: UInt32 = 0x9E37_79B9
+        for i in 0..<Int(count) {
             let t = Double(i) / sr
-            var exc = 0.0
-            if t < 0.0045 {
-                let p = t / 0.0045
-                exc = sin(p * .pi) * 2.2
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            let detent = (Double(seed >> 8) / Double(1 << 23) - 1.0) * exp(-t * 480.0) * 0.42
+            let ping = (sin(2 * .pi * freq * t) + 0.35 * sin(2 * .pi * freq * 2.0 * t)) * exp(-t * 78.0) * 0.36
+            ch[i] = Float(max(-0.98, min(0.98, detent + ping)))
+        }
+        return buffer
+    }
+
+    nonisolated static func makeZapBuffer(pitch: Double, format: AVAudioFormat) -> AVAudioPCMBuffer {
+        let sr = format.sampleRate, duration = 0.44, count = Int(sr * duration)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))!; buffer.frameLength = AVAudioFrameCount(count)
+        guard let ch = buffer.floatChannelData?[0] else { return buffer }
+        var exc = [Double](repeating: 0.0, count: count)
+        let excLen = min(count, Int(0.085 * sr))
+        var ph = 0.0, seed: UInt32 = 0x51A3_7C11
+        for k in 0..<excLen {
+            let t = Double(k) / sr
+            let f = (380.0 + 1_950.0 * exp(-t * 48.0)) * pitch
+            ph += 2.0 * .pi * f / sr
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            let click = (Double(seed >> 8) / Double(1 << 23) - 1.0) * exp(-t * 320.0) * 0.90
+            let pluck = sin(ph) * exp(-t * 28.0) * 0.85
+            exc[k] = click + pluck
+        }
+        var dispersed = exc
+        let coeff = 0.79
+        for _ in 0..<40 {
+            var x1 = 0.0, y1 = 0.0
+            for i in 0..<count {
+                let x = dispersed[i]
+                let y = coeff * x + x1 - coeff * y1
+                x1 = x; y1 = y; dispersed[i] = y
             }
-            let burstEnv = exp(-t * 28.0)
-            let snap = sin(2.0 * .pi * (2400.0 * exp(-t * 14.0)) * t) * 0.25 * burstEnv
-            var s = exc + snap
-            for k in 0..<stages {
-                let y = -a * s + xPrev[k] + a * yPrev[k]
-                xPrev[k] = s
-                yPrev[k] = y
-                s = y
-            }
-            raw[i] = s
         }
-
-        let echoDelay = Int(0.088 * sr)
+        let d1 = Int(0.112 * sr)
+        var out = [Double](repeating: 0.0, count: count)
+        var lp = 0.0
         for i in 0..<count {
             let t = Double(i) / sr
-            var v = raw[i]
-            if i >= echoDelay { v += raw[i - echoDelay] * 0.18 }
-            let dryFade = exp(-t * 5.8)
-            let gate = t > 0.34 ? max(0.0, 1.0 - (t - 0.34) / 0.10) : 1.0
-            data[i] = Float(tanh(v * 0.95) * 0.78 * dryFade * gate)
+            var v = dispersed[i] * 0.94 + exc[i] * 0.24
+            if i >= d1 { v += out[i - d1] * 0.18 }
+            lp = lp + 0.42 * (v - lp)
+            let raw = tanh(lp * 1.38)
+            let tailDecay = t > 0.18 ? exp(-(t - 0.18) * 11.5) : 1.0
+            let endFade = min(1.0, (duration - t) / 0.045)
+            out[i] = raw * tailDecay * endFade
+            ch[i] = Float(max(-0.96, min(0.96, out[i] * 0.92)))
         }
-        return buf
+        return buffer
     }
 
-    static func makeArmBuffer(format: AVAudioFormat) -> AVAudioPCMBuffer {
-        let sr = format.sampleRate
-        let count = Int(sr * 0.13)
-        let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))!
-        buf.frameLength = AVAudioFrameCount(count)
-        let data = buf.floatChannelData![0]
-        var phase = 0.0
-        for i in 0..<count {
+    nonisolated static func makeMissBuffer(format: AVAudioFormat) -> AVAudioPCMBuffer {
+        let sr = format.sampleRate, duration = 0.22, count = AVAudioFrameCount(sr * duration)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count)!; buffer.frameLength = count
+        guard let ch = buffer.floatChannelData?[0] else { return buffer }
+        var phase = 0.0, seed: UInt32 = 0x51A3_7C11
+        for i in 0..<Int(count) {
             let t = Double(i) / sr
-            let freq = 420.0 + 780.0 * (t / 0.13)
-            phase += 2.0 * .pi * freq / sr
-            let env = min(1.0, t / 0.008) * exp(-t * 18.0)
-            data[i] = Float(sin(phase) * 0.28 * env)
+            phase += 2 * .pi * (270.0 * exp(-4.8 * t) + 92.0) / sr
+            let pulseA = exp(-t * 36.0) * min(1.0, t / 0.003)
+            let t2 = max(0.0, t - 0.085)
+            let pulseB = t >= 0.085 ? exp(-t2 * 32.0) * min(1.0, t2 / 0.003) * 0.78 : 0.0
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            let grit = (Double(seed >> 8) / Double(1 << 23) - 1.0) * 0.24
+            let body = tanh(2.8 * sin(phase)) / tanh(2.8)
+            ch[i] = Float(max(-0.98, min(0.98, (body * 0.78 + grit) * (pulseA + pulseB) * 0.56)))
         }
-        return buf
-    }
-
-    static func makeHolsterBuffer(format: AVAudioFormat) -> AVAudioPCMBuffer {
-        let sr = format.sampleRate
-        let count = Int(sr * 0.11)
-        let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))!
-        buf.frameLength = AVAudioFrameCount(count)
-        let data = buf.floatChannelData![0]
-        var phase = 0.0
-        for i in 0..<count {
-            let t = Double(i) / sr
-            let freq = 760.0 - 440.0 * (t / 0.11)
-            phase += 2.0 * .pi * freq / sr
-            let env = min(1.0, t / 0.006) * exp(-t * 22.0)
-            data[i] = Float(sin(phase) * 0.24 * env)
-        }
-        return buf
-    }
-
-    static func makeMissBuffer(format: AVAudioFormat) -> AVAudioPCMBuffer {
-        let sr = format.sampleRate
-        let count = Int(sr * 0.14)
-        let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))!
-        buf.frameLength = AVAudioFrameCount(count)
-        let data = buf.floatChannelData![0]
-        for i in 0..<count {
-            let t = Double(i) / sr
-            let env = min(1.0, t / 0.004) * exp(-t * 24.0)
-            data[i] = Float(sin(2.0 * .pi * 155.0 * t) * 0.35 * env)
-        }
-        return buf
+        return buffer
     }
 }

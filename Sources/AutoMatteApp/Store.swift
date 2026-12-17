@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 /// One dropped picture and what became of it.
 struct Item: Identifiable {
     enum State {
+        case armed
         case queued
         case working
         case done
@@ -15,14 +16,12 @@ struct Item: Identifiable {
     let id = UUID()
     let source: URL
     var original: NSImage?
-    var state: State = .queued
+    var state: State = .armed
     /// The cut-out, for the preview.
     var result: NSImage?
     var flags: [MatteResult.Flag] = []
     var area: Double = 0
     var scale: Double = 0
-    /// SKU typed by the user (only offered when the file name does not start with one).
-    var sku = ""
     /// The encoded outputs in this item's working folder, named as they will be saved.
     var files: [URL] = []
     var savedTo: URL?
@@ -30,15 +29,18 @@ struct Item: Identifiable {
     /// only): what the ray gun shoots at and brings back from.
     var cut: URL?
     var backdrop: URL?
-    /// A ray gun shot is being worked out.
+    /// A ray gun shot or re-encode is being worked out.
     var busy = false
-    /// Shot with the gun in the Finder: the PNG goes beside the picture, as soon as it is cut.
+    /// Shot with the gun in the Finder: the output goes beside the picture as soon as it is cut.
     var besideSource = false
     /// Where the outputs were saved, under the names they got there.
     var savedFiles: [URL] = []
 
-    var hasSkuInName: Bool { OutputNaming.sku(in: source.lastPathComponent) != nil }
+    var isArmed: Bool { if case .armed = state { return true } else { return false } }
+    var isQueued: Bool { if case .queued = state { return true } else { return false } }
     var isDone: Bool { if case .done = state { return true } else { return false } }
+    var isWorking: Bool { if case .working = state { return true } else { return false } }
+    var failureMessage: String? { if case .failed(let msg) = state { return msg } else { return nil } }
 }
 
 @MainActor
@@ -47,13 +49,26 @@ final class Store: ObservableObject {
     @Published var selection: UUID?
     /// The ray gun is in hand: a click on the result shoots instead of dragging it out.
     @Published var rayGun = false
+    @Published var statusBanner: String?
+    @Published var needsZap = false
+    @Published var peekingOriginal = false
+    @Published var showChamberFlash = false
+    @Published var flashID = UUID()
+    @Published var lifetimeCuts: Int = UserDefaults.standard.integer(forKey: "automatte.lifetime")
+
     private var running = false
+    private var zapGeneration: UInt64 = 0
+    private var reencodeGeneration: UInt64 = 0
+    private var queueTask: Task<Void, Never>?
+    private var reencodeTask: Task<Void, Never>?
+    private var flashTask: Task<Void, Never>?
 
     var selected: Item? { items.first { $0.id == selection } ?? items.last }
+    var canZap: Bool { selected != nil }
 
     static let workRoot = FileManager.default.temporaryDirectory.appendingPathComponent("AutoMatte", isDirectory: true)
 
-    /// A picture shot with the gun in the Finder: it joins the queue, and its PNG goes beside it.
+    /// A picture shot with the gun in the Finder: it joins the queue, and its output goes beside it.
     func zap(_ url: URL) {
         add([url], besideSource: true)
     }
@@ -69,36 +84,159 @@ final class Store: ObservableObject {
     func pasteFromClipboard() {
         let pb = NSPasteboard.general
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            add(urls)
-            return
+            let valid = urls.flatMap(Self.images(in:))
+            if !valid.isEmpty {
+                add(valid)
+                return
+            }
         }
-        if let tiff = pb.data(forType: .tiff),
+        if let img = NSImage(pasteboard: pb),
+           let tiff = img.tiffRepresentation,
            let rep = NSBitmapImageRep(data: tiff),
            let png = rep.representation(using: .png, properties: [:]) {
             try? FileManager.default.createDirectory(at: Self.workRoot, withIntermediateDirectories: true)
-            let tmp = Self.workRoot.appendingPathComponent("clipboard-\(Int(Date().timeIntervalSince1970)).png")
-            if (try? png.write(to: tmp)) != nil {
+            let tmp = Self.workRoot.appendingPathComponent("clipboard-\(UUID().uuidString.prefix(8)).png")
+            if (try? png.write(to: tmp, options: .atomic)) != nil {
                 add([tmp])
             }
         }
     }
 
     /// Image files, and the images inside dropped folders (subfolders included, hidden files left out).
+    /// When `besideSource` is false (Open / Drop / Paste), loads the ORIGINAL armed and waits for ZAP! (no auto-zap).
+    /// When `besideSource` is true (Desktop Ray Gun shot), queues and executes immediately.
     func add(_ urls: [URL], besideSource: Bool = false) {
         let images = urls.flatMap(Self.images(in:))
-        guard !images.isEmpty else { return }
+        guard !images.isEmpty else {
+            statusBanner = NSLocalizedString("Not an image file", comment: "")
+            return
+        }
+        if !besideSource {
+            queueTask?.cancel()
+            reencodeTask?.cancel()
+            flashTask?.cancel()
+            zapGeneration &+= 1
+            reencodeGeneration &+= 1
+            running = false
+            for idx in items.indices where items[idx].isWorking || items[idx].isQueued {
+                items[idx].state = .armed
+                items[idx].busy = false
+            }
+            needsZap = false
+            peekingOriginal = false
+            showChamberFlash = false
+            rayGun = false
+        }
         for url in images {
             var item = Item(source: url)
             item.original = NSImage(contentsOf: url)
             item.besideSource = besideSource
+            item.state = besideSource ? .queued : .armed
             items.append(item)
         }
         selection = items[items.count - images.count].id
+        statusBanner = nil
+        if besideSource {
+            runQueue()
+        } else {
+            AMRaySoundEngine.shared.playClick()
+        }
+    }
+
+    func markNeedsZap() {
+        guard selected?.isDone == true else { return }
+        needsZap = true
+        statusBanner = NSLocalizedString("Parameters changed · press ZAP", comment: "")
+    }
+
+    func togglePeekOriginal() {
+        guard selected?.isDone == true else { return }
+        peekingOriginal.toggle()
+        AMRaySoundEngine.shared.playClick(pitch: peekingOriginal ? 0.96 : 1.06)
+    }
+
+    /// Runs or re-runs the full matte cut on the currently selected image (and any armed batch items) using the current Settings.
+    func reprocessSelected() {
+        guard let item = selected, let i = items.firstIndex(where: { $0.id == item.id }) else { return }
+        queueTask?.cancel()
+        reencodeTask?.cancel()
+        zapGeneration &+= 1
+        reencodeGeneration &+= 1
+        running = false
+        lastUndoManager?.removeAllActions()
+        rayGun = false
+        peekingOriginal = false
+        needsZap = false
+        statusBanner = nil
+
+        for idx in items.indices where items[idx].isWorking {
+            items[idx].state = .armed
+            items[idx].busy = false
+        }
+
+        if items[i].isArmed {
+            for idx in items.indices where items[idx].isArmed {
+                items[idx].state = .queued
+            }
+        } else {
+            items[i].state = .queued
+            items[i].savedTo = nil
+            items[i].savedFiles = []
+            items[i].besideSource = false
+            items[i].busy = false
+        }
         runQueue()
     }
 
+    /// Re-encodes outputs from the existing cut when the user toggles PNG / JPG / AVIF in the control deck or Settings.
+    /// Uses generation tracking + cancellation so rapid clicks never get dropped while busy.
+    func reencodeSelectedFormats() {
+        guard let item = selected, let i = items.firstIndex(where: { $0.id == item.id }),
+              item.isDone, let cutURL = item.cut else { return }
+        reencodeTask?.cancel()
+        reencodeGeneration &+= 1
+        let myGen = reencodeGeneration
+        let id = item.id, source = item.source
+        let formats = AppSettings.formats, flatten = AppSettings.flatten
+        let folder = Self.workRoot.appendingPathComponent(id.uuidString, isDirectory: true)
+        items[i].busy = true
+        reencodeTask = Task.detached(priority: .userInitiated) {
+            let outcome: Result<[URL], Error> = Result {
+                let image = try RasterImage.load(cutURL)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                var files: [URL] = []
+                for f in formats {
+                    let url = folder.appendingPathComponent(OutputNaming.outputName(for: source, format: f))
+                    try Exporter.write(image, as: f, to: url, flatten: flatten)
+                    files.append(url)
+                }
+                let keepNames = Set(files.map(\.lastPathComponent) + [".cut.png", ".backdrop.png"])
+                if let existing = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+                    for u in existing where !keepNames.contains(u.lastPathComponent) {
+                        try? FileManager.default.removeItem(at: u)
+                    }
+                }
+                return files
+            }
+            await MainActor.run {
+                guard myGen == self.reencodeGeneration, !Task.isCancelled else { return }
+                guard let idx = self.items.firstIndex(where: { $0.id == id }) else { return }
+                self.items[idx].busy = false
+                if case .success(let files) = outcome {
+                    self.items[idx].files = files
+                    self.items[idx].savedTo = nil
+                    self.items[idx].savedFiles = []
+                    if !self.needsZap {
+                        self.updateStatusBanner(for: self.items[idx])
+                    }
+                }
+            }
+        }
+    }
+
     static func images(in url: URL) -> [URL] {
-        func isImage(_ u: URL) -> Bool { UTType(filenameExtension: u.pathExtension)?.conforms(to: .image) ?? false }
+        func isImage(_ u: URL) -> Bool { u.isFileURL && (UTType(filenameExtension: u.pathExtension)?.conforms(to: .image) ?? false) }
+        guard url.isFileURL else { return [] }
         guard (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { return isImage(url) ? [url] : [] }
         let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isRegularFileKey],
                                                     options: [.skipsHiddenFiles, .skipsPackageDescendants])
@@ -106,12 +244,28 @@ final class Store: ObservableObject {
         return files.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     }
 
-    /// Empties the window, also while a picture is being cut out: its result is simply dropped when it arrives.
+    /// Empties the window, cancels any active work, resets flags and cleans temporary working files.
     func clear() {
+        queueTask?.cancel()
+        reencodeTask?.cancel()
+        flashTask?.cancel()
+        zapGeneration &+= 1
+        reencodeGeneration &+= 1
+        running = false
+        needsZap = false
+        peekingOriginal = false
+        showChamberFlash = false
         items.removeAll()
         selection = nil
-        if !running { try? FileManager.default.removeItem(at: Self.workRoot) }
+        rayGun = false
+        statusBanner = nil
+        lastUndoManager?.removeAllActions()
+        if let contents = try? FileManager.default.contentsOfDirectory(at: Self.workRoot, includingPropertiesForKeys: nil) {
+            for u in contents { try? FileManager.default.removeItem(at: u) }
+        }
     }
+
+    private weak var lastUndoManager: UndoManager?
 
     /// Stops the queue: the pictures still waiting go; the one being cut out finishes, and the finished ones stay.
     func stop() {
@@ -122,15 +276,43 @@ final class Store: ObservableObject {
     var hasQueued: Bool { items.contains { if case .queued = $0.state { return true } else { return false } } }
     var hasUnsaved: Bool { items.contains { $0.isDone && $0.savedTo == nil } }
 
+    private func triggerFlash() {
+        flashTask?.cancel()
+        flashID = UUID()
+        showChamberFlash = true
+        flashTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            self?.showChamberFlash = false
+        }
+    }
+
     /// One image at a time, off the main thread.
     private func runQueue() {
-        guard !running, let index = items.firstIndex(where: { if case .queued = $0.state { return true } else { return false } }) else { return }
+        guard !running else { return }
+        let index: Int? = {
+            if let sel = selection,
+               let selIdx = items.firstIndex(where: { $0.id == sel && $0.isQueued }) {
+                return selIdx
+            }
+            return items.firstIndex(where: { $0.isQueued })
+        }()
+        guard let index else { return }
         running = true
         items[index].state = .working
         let id = items[index].id, source = items[index].source
+        let fromDesktopGun = items[index].besideSource
         let options = AppSettings.options, formats = AppSettings.formats, flatten = AppSettings.flatten
         let folder = Self.workRoot.appendingPathComponent(id.uuidString, isDirectory: true)
-        Task.detached(priority: .userInitiated) {
+        zapGeneration &+= 1
+        let myGen = zapGeneration
+
+        if !fromDesktopGun {
+            AMRaySoundEngine.shared.playZap()
+            triggerFlash()
+        }
+
+        queueTask = Task.detached(priority: .userInitiated) {
             let outcome: Result<Processed, Error> = Result {
                 let r = try Matte(options: options).process(source)
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -149,7 +331,7 @@ final class Store: ObservableObject {
                 }
                 return Processed(result: r, preview: Self.preview(r.image), files: files, cut: cut, backdrop: backdrop)
             }
-            await MainActor.run { self.finish(id, outcome) }
+            await MainActor.run { self.finish(id, generation: myGen, outcome: outcome) }
         }
     }
 
@@ -165,38 +347,56 @@ final class Store: ObservableObject {
         image.makeCGImage().map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
     }
 
-    private func finish(_ id: UUID, _ outcome: Result<Processed, Error>) {
+    private func updateStatusBanner(for item: Item) {
+        let w = Int(item.result?.size.width ?? 0)
+        let h = Int(item.result?.size.height ?? 0)
+        if let first = item.files.first,
+           let attrs = try? FileManager.default.attributesOfItem(atPath: first.path),
+           let bytes = attrs[.size] as? Int {
+            let kb = max(1, bytes / 1024)
+            let ext = first.pathExtension.uppercased()
+            statusBanner = "\(ext) · \(kb) KB"
+        } else if w > 0 && h > 0 {
+            statusBanner = "\(w)×\(h) px"
+        }
+    }
+
+    private func finish(_ id: UUID, generation: UInt64, outcome: Result<Processed, Error>) {
+        guard generation == zapGeneration else { return }
         running = false
         if let i = items.firstIndex(where: { $0.id == id }) {
             switch outcome {
             case .success(let p):
-                let r = p.result, preview = p.preview, files = p.files
+                let r = p.result
                 items[i].cut = p.cut
                 items[i].backdrop = p.backdrop
-                items[i].result = preview
+                items[i].result = p.preview
                 items[i].flags = r.flags.sorted()
                 items[i].area = r.area
                 items[i].scale = r.scale
-                items[i].files = files
+                items[i].files = p.files
                 items[i].state = .done
-                // A name without a SKU waits for one to be typed (or for Save, which keeps the base name).
-                // And an image marked "Check" waits to be looked at.
+                needsZap = false
+                peekingOriginal = false
+                lifetimeCuts += 1
+                UserDefaults.standard.set(lifetimeCuts, forKey: "automatte.lifetime")
+                updateStatusBanner(for: items[i])
+                // Desktop Ray Gun shots save immediately beside the original (matching all sibling Ray Guns).
                 if items[i].besideSource {
-                    save(id, to: items[i].source.deletingLastPathComponent())
-                } else if AppSettings.autoSave && items[i].hasSkuInName && items[i].flags.isEmpty {
-                    save(id)
+                    _ = writeOutputs(for: id, to: items[i].source.deletingLastPathComponent(), playClick: false)
                 }
             case .failure(let error):
-                items[i].state = .failed("\(error)")
+                items[i].state = .failed(error.localizedDescription)
+                statusBanner = error.localizedDescription
             }
         }
         runQueue()
     }
 
-    // MARK: The ray gun
+    // MARK: Touch-up ray gun
 
     /// Takes away the piece of background around pixel (x, y) of the cut-out, or, with `restore`, brings back the
-    /// piece of the photo there. The outputs are written again (and saved again if they had been saved), and the
+    /// piece of the photo there. The outputs are written again (and updated on disk if already saved), and the
     /// shot can be undone (⌘Z).
     func shoot(_ id: UUID, x: Int, y: Int, restore: Bool, undoManager: UndoManager?) {
         guard let i = items.firstIndex(where: { $0.id == id }), items[i].isDone, !items[i].busy,
@@ -217,7 +417,6 @@ final class Store: ObservableObject {
                 }
                 guard var shot else { return nil }
                 let before = try Self.snapshot([cutURL] + [backdropURL].compactMap { $0 })
-                // Trimmed layout: what the shot took away leaves no space around the object.
                 if !restore, let backdropURL {
                     let again = RayGun.retrim(shot, backdrop: try RasterImage.load(backdropURL))
                     shot = again.image
@@ -231,19 +430,24 @@ final class Store: ObservableObject {
                 self.items[i].busy = false
                 switch outcome {
                 case .success(nil):
-                    NSSound.beep()   // nothing there to shoot at
+                    NSSound.beep()
                 case .success(let (preview, before)?):
                     self.items[i].result = preview
+                    AMRaySoundEngine.shared.playClick(pitch: restore ? 0.94 : 1.10)
                     self.registerUndo(id, before, undoManager, name: restore ? "Bring Back" : "Ray Gun")
-                    if self.items[i].savedTo != nil { self.save(id) }
+                    if let folder = self.items[i].savedTo {
+                        _ = self.writeOutputs(for: id, to: folder, playClick: false)
+                    } else {
+                        self.updateStatusBanner(for: self.items[i])
+                    }
                 case .failure(let error):
                     self.items[i].state = .failed(error.localizedDescription)
+                    self.statusBanner = error.localizedDescription
                 }
             }
         }
     }
 
-    /// The cut-out, and every output made again from it (under the names they have now: the SKU may have changed).
     nonisolated private static func write(_ image: RasterImage, cut: URL, files: [URL], flatten: SIMD3<Float>) throws {
         try Exporter.write(image, as: .png, to: cut)
         for file in files {
@@ -258,11 +462,8 @@ final class Store: ObservableObject {
         return s
     }
 
-    /// Puts the cut-out (and the backdrop) back as they were, makes the outputs again from it, and offers the way
-    /// back again (redo).
     private func put(_ id: UUID, _ snapshot: [URL: Data], _ undoManager: UndoManager?, name: String) {
         guard let i = items.firstIndex(where: { $0.id == id }), let cutURL = items[i].cut else { return }
-        // A shot still being worked out would write over what is put back.
         guard !items[i].busy else { NSSound.beep(); return }
         guard let now = try? Self.snapshot(Array(snapshot.keys)) else { return }
         do {
@@ -276,68 +477,162 @@ final class Store: ObservableObject {
             return
         }
         registerUndo(id, now, undoManager, name: name)
-        if items[i].savedTo != nil { save(id) }
+        if let folder = items[i].savedTo {
+            _ = writeOutputs(for: id, to: folder, playClick: false)
+        }
     }
 
     private func registerUndo(_ id: UUID, _ snapshot: [URL: Data], _ undoManager: UndoManager?, name: String) {
+        if let undoManager {
+            lastUndoManager = undoManager
+            if undoManager.levelsOfUndo == 0 || undoManager.levelsOfUndo > 10 {
+                undoManager.levelsOfUndo = 10
+            }
+        }
         undoManager?.registerUndo(withTarget: self) { [weak undoManager] store in
             MainActor.assumeIsolated { store.put(id, snapshot, undoManager, name: name) }
         }
         undoManager?.setActionName(NSLocalizedString(name, comment: "ray gun undo"))
     }
 
-    /// Keeps the SKU as it is typed, and renames the outputs after it (a file that cannot be renamed keeps its name).
-    func setSku(_ sku: String, for id: UUID) {
-        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
-        items[i].sku = sku
-        let source = items[i].source
-        items[i].files = items[i].files.map { url in
-            let format = OutputFormat.allCases.first { $0.fileExtension == url.pathExtension } ?? .png
-            let renamed = url.deletingLastPathComponent().appendingPathComponent(OutputNaming.outputName(for: source, sku: sku, format: format))
-            guard renamed != url else { return url }
-            do { try FileManager.default.moveItem(at: url, to: renamed); return renamed } catch { return url }
+    // MARK: Clipboard & Saving (unified Ray Guns arsenal standard)
+
+    func copyCurrentToClipboard() {
+        guard let item = selected, item.isDone, let url = item.files.first, let img = NSImage(contentsOf: url) ?? item.result else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.writeObjects([img])
+        AMRaySoundEngine.shared.playClick(pitch: 1.15)
+        statusBanner = NSLocalizedString("Copied to Clipboard", comment: "")
+    }
+
+    /// Standard Ray Guns save action:
+    /// - If already saved, reveals in Finder.
+    /// - With ⌥ Option held (or pasted clipboard image in temp dir), opens Save As…
+    /// - Otherwise saves directly beside the original image without overwriting it.
+    func saveCurrent() {
+        guard let item = selected, item.isDone else { return }
+        if item.savedTo != nil && !item.savedFiles.isEmpty {
+            revealInFinder(item.id)
+            return
+        }
+        if NSEvent.modifierFlags.contains(.option) {
+            saveCurrentAs()
+            return
+        }
+        let tmpPath = FileManager.default.temporaryDirectory.standardizedFileURL.path
+        if item.source.standardizedFileURL.path.hasPrefix(tmpPath) {
+            saveCurrentAs()
+            return
+        }
+        _ = writeOutputs(for: item.id, to: item.source.deletingLastPathComponent(), playClick: true)
+    }
+
+    func saveCurrentAs() {
+        guard let item = selected, item.isDone, !item.files.isEmpty else { return }
+        if item.files.count == 1, let file = item.files.first {
+            let panel = NSSavePanel()
+            if let ut = UTType(filenameExtension: file.pathExtension) {
+                panel.allowedContentTypes = [ut]
+            }
+            panel.nameFieldStringValue = file.lastPathComponent
+            if panel.runModal() == .OK, let dst = panel.url {
+                do {
+                    let data = try Data(contentsOf: file)
+                    try data.write(to: dst, options: .atomic)
+                    if let i = items.firstIndex(where: { $0.id == item.id }) {
+                        items[i].savedTo = dst.deletingLastPathComponent()
+                        items[i].savedFiles = [dst]
+                    }
+                    AMRaySoundEngine.shared.playClick(pitch: 1.12)
+                    statusBanner = String(format: NSLocalizedString("Saved: %@", comment: ""), dst.lastPathComponent)
+                } catch {
+                    statusBanner = String(format: NSLocalizedString("Error saving: %@", comment: ""), error.localizedDescription)
+                }
+            }
+        } else {
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.prompt = NSLocalizedString("Save", comment: "")
+            panel.message = NSLocalizedString("Choose folder to save outputs", comment: "")
+            if panel.runModal() == .OK, let folder = panel.url {
+                _ = writeOutputs(for: item.id, to: folder, playClick: true)
+            }
         }
     }
 
-    /// Saves every finished picture not saved yet, the ones marked Check included: the user has looked at them.
     func saveAll() {
-        for item in items where item.isDone && item.savedTo == nil { save(item.id) }
+        let tmpPath = FileManager.default.temporaryDirectory.standardizedFileURL.path
+        var savedCount = 0
+        for item in items where item.isDone && item.savedTo == nil {
+            if item.source.standardizedFileURL.path.hasPrefix(tmpPath) { continue }
+            if writeOutputs(for: item.id, to: item.source.deletingLastPathComponent(), playClick: false) {
+                savedCount += 1
+            }
+        }
+        if savedCount > 0 {
+            AMRaySoundEngine.shared.playClick(pitch: 1.12)
+        }
     }
 
-    /// Copies the outputs into the output folder (or the one given), replacing files of the same name, but never the
-    /// picture itself: a PNG shot in the Finder keeps its original, and the cut-out gets «-AutoMatte» in its name.
-    func save(_ id: UUID, to chosen: URL? = nil) {
-        guard let i = items.firstIndex(where: { $0.id == id }), items[i].isDone else { return }
-        let folder = chosen ?? items[i].savedTo ?? AppSettings.folder
-        // Saved again after a ray gun shot: our own earlier copy is written over (the shot can be undone), so the
-        // Trash does not fill up with one copy per shot.
-        let ours = items[i].savedTo == folder
+    /// Writes outputs into `folder` (typically beside the original). Never overwrites the original or any
+    /// unrelated pre-existing file; updates our own previously-saved files atomically after Touch-Up edits.
+    @discardableResult
+    private func writeOutputs(for id: UUID, to folder: URL, playClick: Bool) -> Bool {
+        guard let i = items.firstIndex(where: { $0.id == id }), items[i].isDone else { return false }
+        let updatingOwnSave = (items[i].savedTo == folder && !items[i].savedFiles.isEmpty)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var saved: [URL] = []
             for file in items[i].files {
-                var target = folder.appendingPathComponent(file.lastPathComponent)
-                // Beside a picture shot in the Finder, nothing of the user's is replaced: not the picture itself
-                // (the disk ignores case: IMG.PNG is img.png), nor another file of that name.
-                let isSource = target.standardizedFileURL.path.lowercased() == items[i].source.standardizedFileURL.path.lowercased()
-                let isOurs = items[i].savedFiles.contains { $0.path.lowercased() == target.path.lowercased() }
-                if isSource || (items[i].besideSource && !isOurs && FileManager.default.fileExists(atPath: target.path)) {
-                    target = folder.appendingPathComponent(file.deletingPathExtension().lastPathComponent + "-AutoMatte."
-                                                           + file.pathExtension)
+                let target: URL
+                if updatingOwnSave,
+                   let existing = items[i].savedFiles.first(where: { $0.pathExtension.lowercased() == file.pathExtension.lowercased() }) {
+                    target = existing
+                } else {
+                    target = Self.uniqueDestinationURL(for: file, in: folder, avoidingSource: items[i].source)
                 }
+                let data = try Data(contentsOf: file)
+                try data.write(to: target, options: .atomic)
                 saved.append(target)
-                if ours && FileManager.default.fileExists(atPath: target.path) {
-                    try Data(contentsOf: file).write(to: target, options: .atomic)
-                    continue
-                }
-                // Somebody else's file of the same name goes to the Trash, never straight to oblivion.
-                if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.trashItem(at: target, resultingItemURL: nil) }
-                try FileManager.default.copyItem(at: file, to: target)
             }
             items[i].savedTo = folder
             items[i].savedFiles = saved
+            if playClick { AMRaySoundEngine.shared.playClick(pitch: 1.12) }
+            if let first = saved.first {
+                statusBanner = String(format: NSLocalizedString("Saved: %@", comment: ""), first.lastPathComponent)
+            }
+            return true
         } catch {
             items[i].state = .failed(error.localizedDescription)
+            statusBanner = String(format: NSLocalizedString("Error saving: %@", comment: ""), error.localizedDescription)
+            return false
+        }
+    }
+
+    private static func uniqueDestinationURL(for file: URL, in folder: URL, avoidingSource source: URL) -> URL {
+        let fm = FileManager.default
+        let stem = file.deletingPathExtension().lastPathComponent
+        let ext = file.pathExtension
+        let srcPath = source.standardizedFileURL.path.lowercased()
+
+        let candidate0 = folder.appendingPathComponent("\(stem).\(ext)")
+        if candidate0.standardizedFileURL.path.lowercased() != srcPath && !fm.fileExists(atPath: candidate0.path) {
+            return candidate0
+        }
+        let candidate1 = folder.appendingPathComponent("\(stem)-AutoMatte.\(ext)")
+        if candidate1.standardizedFileURL.path.lowercased() != srcPath && !fm.fileExists(atPath: candidate1.path) {
+            return candidate1
+        }
+        var n = 2
+        while true {
+            let cand = folder.appendingPathComponent("\(stem)-AutoMatte-\(n).\(ext)")
+            if cand.standardizedFileURL.path.lowercased() != srcPath && !fm.fileExists(atPath: cand.path) {
+                return cand
+            }
+            n += 1
         }
     }
 
