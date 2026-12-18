@@ -3,6 +3,22 @@ import AutoMatteCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Snapshot of an item's cut/touch-up state for explicit per-item Undo/Redo.
+struct ItemSnapshot {
+    let state: Item.State
+    let cut: URL?
+    let backdrop: URL?
+    let files: [URL]
+    let result: NSImage?
+    let flags: [MatteResult.Flag]
+    let area: Double
+    let scale: Double
+    /// Raw bytes for in-place mutated files (`.cut.png`, `.backdrop.png`) captured before mutation.
+    let cutData: [URL: Data]
+    /// Localization key for the action that transitioned away from this state (e.g. "Cut-out", "Ray Gun", "Bring Back").
+    let actionName: String
+}
+
 /// One dropped picture and what became of it.
 struct Item: Identifiable {
     enum State {
@@ -35,6 +51,11 @@ struct Item: Identifiable {
     var besideSource = false
     /// Where the outputs were saved, under the names they got there.
     var savedFiles: [URL] = []
+    /// Per-item Undo/Redo stacks (capped at `Store.maxUndoLevels`).
+    var undoStack: [ItemSnapshot] = []
+    var redoStack: [ItemSnapshot] = []
+    /// Pre-cut snapshot captured when queueing a cut/recut so `finish()` pushes it on success.
+    var pendingUndoSnapshot: ItemSnapshot?
 
     var isArmed: Bool { if case .armed = state { return true } else { return false } }
     var isQueued: Bool { if case .queued = state { return true } else { return false } }
@@ -67,7 +88,40 @@ final class Store: ObservableObject {
     var selected: Item? { items.first { $0.id == selection } ?? items.last }
     var canZap: Bool { selected != nil }
 
+    static let maxUndoLevels = 15
     static let workRoot = FileManager.default.temporaryDirectory.appendingPathComponent("AutoMatte", isDirectory: true)
+
+    var canUndoSelected: Bool {
+        guard let item = selected else { return false }
+        return !item.undoStack.isEmpty
+    }
+
+    var canRedoSelected: Bool {
+        guard let item = selected else { return false }
+        return !item.redoStack.isEmpty
+    }
+
+    var undoActionName: String? {
+        selected?.undoStack.last?.actionName
+    }
+
+    var redoActionName: String? {
+        selected?.redoStack.last?.actionName
+    }
+
+    var undoMenuTitle: String {
+        if let name = undoActionName {
+            return String(format: NSLocalizedString("Undo %@", comment: ""), NSLocalizedString(name, comment: ""))
+        }
+        return NSLocalizedString("Undo", comment: "")
+    }
+
+    var redoMenuTitle: String {
+        if let name = redoActionName {
+            return String(format: NSLocalizedString("Redo %@", comment: ""), NSLocalizedString(name, comment: ""))
+        }
+        return NSLocalizedString("Redo", comment: "")
+    }
 
     /// A picture shot with the gun in the Finder: it joins the queue, and its output goes beside it.
     func zap(_ url: URL) {
@@ -122,7 +176,12 @@ final class Store: ObservableObject {
             reencodingItemID = nil
             for idx in items.indices {
                 if items[idx].isWorking || items[idx].isQueued {
-                    items[idx].state = .armed
+                    if let pending = items[idx].pendingUndoSnapshot, case .done = pending.state {
+                        items[idx].state = .done
+                    } else {
+                        items[idx].state = .armed
+                    }
+                    items[idx].pendingUndoSnapshot = nil
                 }
                 items[idx].busy = false
             }
@@ -135,7 +194,23 @@ final class Store: ObservableObject {
             var item = Item(source: url)
             item.original = NSImage(contentsOf: url)
             item.besideSource = besideSource
-            item.state = besideSource ? .queued : .armed
+            if besideSource {
+                item.pendingUndoSnapshot = ItemSnapshot(
+                    state: .armed,
+                    cut: nil,
+                    backdrop: nil,
+                    files: [],
+                    result: nil,
+                    flags: [],
+                    area: 0,
+                    scale: 0,
+                    cutData: [:],
+                    actionName: "Cut-out"
+                )
+                item.state = .queued
+            } else {
+                item.state = .armed
+            }
             items.append(item)
         }
         selection = items[items.count - images.count].id
@@ -167,7 +242,6 @@ final class Store: ObservableObject {
         zapGeneration &+= 1
         reencodeGeneration &+= 1
         running = false
-        lastUndoManager?.removeAllActions()
         rayGun = false
         peekingOriginal = false
         needsZap = false
@@ -176,16 +250,29 @@ final class Store: ObservableObject {
         reencodingItemID = nil
         for idx in items.indices {
             if items[idx].isWorking {
-                items[idx].state = .armed
+                if let pending = items[idx].pendingUndoSnapshot, case .done = pending.state {
+                    items[idx].state = .done
+                } else {
+                    items[idx].state = .armed
+                }
+                if idx != i {
+                    items[idx].pendingUndoSnapshot = nil
+                }
             }
             items[idx].busy = false
         }
 
         if items[i].isArmed {
             for idx in items.indices where items[idx].isArmed {
+                if items[idx].pendingUndoSnapshot == nil {
+                    items[idx].pendingUndoSnapshot = makeSnapshot(of: items[idx], actionName: "Cut-out")
+                }
                 items[idx].state = .queued
             }
         } else {
+            if items[i].isDone && items[i].pendingUndoSnapshot == nil {
+                items[i].pendingUndoSnapshot = makeSnapshot(of: items[i], actionName: "Cut-out")
+            }
             items[i].state = .queued
             items[i].savedTo = nil
             items[i].savedFiles = []
@@ -199,7 +286,7 @@ final class Store: ObservableObject {
     /// Uses generation tracking + cancellation so rapid clicks never get dropped while busy.
     func reencodeSelectedFormats() {
         guard let item = selected, let i = items.firstIndex(where: { $0.id == item.id }),
-              item.isDone, let cutURL = item.cut else { return }
+              item.isDone, !(item.busy && reencodingItemID != item.id), let cutURL = item.cut else { return }
         reencodeTask?.cancel()
         reencodeGeneration &+= 1
         let myGen = reencodeGeneration
@@ -240,6 +327,7 @@ final class Store: ObservableObject {
                 self.reencodingItemID = nil
                 guard let idx = self.items.firstIndex(where: { $0.id == id }) else { return }
                 self.items[idx].busy = false
+                guard self.items[idx].isDone else { return }
                 if case .success(let files) = outcome {
                     self.items[idx].files = files
                     self.items[idx].savedTo = nil
@@ -278,17 +366,20 @@ final class Store: ObservableObject {
         selection = nil
         rayGun = false
         statusBanner = nil
-        lastUndoManager?.removeAllActions()
         if let contents = try? FileManager.default.contentsOfDirectory(at: Self.workRoot, includingPropertiesForKeys: nil) {
             for u in contents { try? FileManager.default.removeItem(at: u) }
         }
     }
 
-    private weak var lastUndoManager: UndoManager?
-
     /// Stops the queue: the pictures still waiting go; the one being cut out finishes, and the finished ones stay.
     func stop() {
+        let removedIDs = items.compactMap { item -> UUID? in
+            if case .queued = item.state { return item.id } else { return nil }
+        }
         items.removeAll { if case .queued = $0.state { return true } else { return false } }
+        for id in removedIDs {
+            try? FileManager.default.removeItem(at: Self.workRoot.appendingPathComponent(id.uuidString, isDirectory: true))
+        }
         if let selection, !items.contains(where: { $0.id == selection }) { self.selection = items.last?.id }
     }
 
@@ -398,6 +489,8 @@ final class Store: ObservableObject {
         running = false
         if let i = items.firstIndex(where: { $0.id == id }) {
             let previousFolder = items[i].cut?.deletingLastPathComponent()
+            let pendingSnapshot = items[i].pendingUndoSnapshot
+            items[i].pendingUndoSnapshot = nil
             switch outcome {
             case .success(let p):
                 let r = p.result
@@ -413,9 +506,12 @@ final class Store: ObservableObject {
                 peekingOriginal = false
                 lifetimeCuts += 1
                 UserDefaults.standard.set(lifetimeCuts, forKey: "automatte.lifetime")
+                if let pendingSnapshot {
+                    pushUndo(pendingSnapshot, for: i)
+                }
                 updateStatusBanner(for: items[i])
                 if let previousFolder, previousFolder.standardizedFileURL != folder.standardizedFileURL {
-                    try? FileManager.default.removeItem(at: previousFolder)
+                    pruneUnreferencedFolders(candidates: [previousFolder], for: items[i])
                 }
                 // Desktop Ray Gun shots save immediately beside the original (matching all sibling Ray Guns).
                 if items[i].besideSource {
@@ -423,6 +519,14 @@ final class Store: ObservableObject {
                 }
             case .failure(let error):
                 try? FileManager.default.removeItem(at: folder)
+                if let pendingSnapshot {
+                    switch pendingSnapshot.state {
+                    case .done, .armed:
+                        pushUndo(pendingSnapshot, for: i)
+                    case .queued, .working, .failed:
+                        break
+                    }
+                }
                 items[i].state = .failed(error.localizedDescription)
                 statusBanner = error.localizedDescription
             }
@@ -435,7 +539,7 @@ final class Store: ObservableObject {
     /// Takes away the piece of background around pixel (x, y) of the cut-out, or, with `restore`, brings back the
     /// piece of the photo there. The outputs are written again (and updated on disk if already saved), and the
     /// shot can be undone (⌘Z).
-    func shoot(_ id: UUID, x: Int, y: Int, restore: Bool, undoManager: UndoManager?) {
+    func shoot(_ id: UUID, x: Int, y: Int, restore: Bool) {
         guard let i = items.firstIndex(where: { $0.id == id }), items[i].isDone, !items[i].busy,
               let cutURL = items[i].cut else { return }
         let backdropURL = items[i].backdrop
@@ -468,13 +572,19 @@ final class Store: ObservableObject {
                 guard myGen == self.zapGeneration else { return }
                 guard let i = self.items.firstIndex(where: { $0.id == id }) else { return }
                 self.items[i].busy = false
+                guard self.items[i].isDone else { return }
                 switch outcome {
                 case .success(nil):
                     NSSound.beep()
                 case .success(let (preview, before)?):
+                    let snap = self.makeSnapshot(
+                        of: self.items[i],
+                        actionName: restore ? "Bring Back" : "Ray Gun",
+                        cutData: before
+                    )
+                    self.pushUndo(snap, for: i)
                     self.items[i].result = preview
                     AMRaySoundEngine.shared.playClick(pitch: restore ? 0.94 : 1.10)
-                    self.registerUndo(id, before, undoManager, name: restore ? "Bring Back" : "Ray Gun")
                     if let folder = self.items[i].savedTo {
                         _ = self.writeOutputs(for: id, to: folder, playClick: false)
                     } else {
@@ -502,37 +612,211 @@ final class Store: ObservableObject {
         return s
     }
 
-    private func put(_ id: UUID, _ snapshot: [URL: Data], _ undoManager: UndoManager?, name: String) {
-        guard let i = items.firstIndex(where: { $0.id == id }), let cutURL = items[i].cut else { return }
-        guard !items[i].busy else { NSSound.beep(); return }
-        guard let now = try? Self.snapshot(Array(snapshot.keys)) else { return }
-        do {
-            for (url, data) in snapshot { try data.write(to: url, options: .atomic) }
-            let image = try RasterImage.load(cutURL)
-            try Self.write(image, cut: cutURL, files: items[i].files, flatten: AppSettings.flatten)
-            items[i].result = Self.preview(image)
-            items[i].state = .done
-        } catch {
-            items[i].state = .failed(error.localizedDescription)
-            return
+    // MARK: Explicit Undo / Redo History
+
+    private func makeSnapshot(of item: Item, actionName: String, cutData: [URL: Data]? = nil) -> ItemSnapshot {
+        let bytes: [URL: Data]
+        if let cutData {
+            bytes = cutData
+        } else if item.isDone {
+            let urls = [item.cut, item.backdrop].compactMap { $0 }
+            bytes = (try? Self.snapshot(urls)) ?? [:]
+        } else {
+            bytes = [:]
         }
-        registerUndo(id, now, undoManager, name: name)
-        if let folder = items[i].savedTo {
-            _ = writeOutputs(for: id, to: folder, playClick: false)
+        return ItemSnapshot(
+            state: item.state,
+            cut: item.cut,
+            backdrop: item.backdrop,
+            files: item.files,
+            result: item.result,
+            flags: item.flags,
+            area: item.area,
+            scale: item.scale,
+            cutData: bytes,
+            actionName: actionName
+        )
+    }
+
+    private func referencedFolders(for item: Item) -> Set<URL> {
+        var folders = Set<URL>()
+        if let f = item.cut?.deletingLastPathComponent().standardizedFileURL {
+            folders.insert(f)
+        }
+        if let f = item.pendingUndoSnapshot?.cut?.deletingLastPathComponent().standardizedFileURL {
+            folders.insert(f)
+        }
+        for snap in item.undoStack {
+            if let f = snap.cut?.deletingLastPathComponent().standardizedFileURL {
+                folders.insert(f)
+            }
+        }
+        for snap in item.redoStack {
+            if let f = snap.cut?.deletingLastPathComponent().standardizedFileURL {
+                folders.insert(f)
+            }
+        }
+        return folders
+    }
+
+    private func pruneUnreferencedFolders(candidates: [URL], for item: Item) {
+        let keep = referencedFolders(for: item)
+        for folder in Set(candidates.map(\.standardizedFileURL)) where !keep.contains(folder) {
+            try? FileManager.default.removeItem(at: folder)
         }
     }
 
-    private func registerUndo(_ id: UUID, _ snapshot: [URL: Data], _ undoManager: UndoManager?, name: String) {
-        if let undoManager {
-            lastUndoManager = undoManager
-            if undoManager.levelsOfUndo == 0 || undoManager.levelsOfUndo > 10 {
-                undoManager.levelsOfUndo = 10
+    private func pushUndo(_ snapshot: ItemSnapshot, for index: Int) {
+        var candidates = items[index].redoStack.compactMap { $0.cut?.deletingLastPathComponent() }
+        items[index].redoStack.removeAll()
+        items[index].undoStack.append(snapshot)
+        while items[index].undoStack.count > Self.maxUndoLevels {
+            let dropped = items[index].undoStack.removeFirst()
+            if let folder = dropped.cut?.deletingLastPathComponent() {
+                candidates.append(folder)
             }
         }
-        undoManager?.registerUndo(withTarget: self) { [weak undoManager] store in
-            MainActor.assumeIsolated { store.put(id, snapshot, undoManager, name: name) }
+        pruneUnreferencedFolders(candidates: candidates, for: items[index])
+    }
+
+    func undoSelected() {
+        guard let item = selected, let i = items.firstIndex(where: { $0.id == item.id }) else { return }
+        if items[i].busy || items[i].isWorking || items[i].isQueued || running {
+            NSSound.beep()
+            return
         }
-        undoManager?.setActionName(NSLocalizedString(name, comment: "ray gun undo"))
+        guard let target = items[i].undoStack.popLast() else { return }
+        if reencodingItemID == items[i].id {
+            reencodeTask?.cancel()
+            reencodeGeneration &+= 1
+            reencodingItemID = nil
+        }
+
+        let wasFailed = (items[i].failureMessage != nil)
+        let current = wasFailed ? nil : makeSnapshot(of: items[i], actionName: target.actionName)
+        guard applySnapshot(target, to: i) else {
+            items[i].undoStack.append(target)
+            NSSound.beep()
+            return
+        }
+        if let current {
+            items[i].redoStack.append(current)
+        }
+        var candidates: [URL] = []
+        while items[i].redoStack.count > Self.maxUndoLevels {
+            let dropped = items[i].redoStack.removeFirst()
+            if let folder = dropped.cut?.deletingLastPathComponent() {
+                candidates.append(folder)
+            }
+        }
+        pruneUnreferencedFolders(candidates: candidates, for: items[i])
+        AMRaySoundEngine.shared.playClick(pitch: 0.94)
+    }
+
+    func redoSelected() {
+        guard let item = selected, let i = items.firstIndex(where: { $0.id == item.id }) else { return }
+        if items[i].busy || items[i].isWorking || items[i].isQueued || running {
+            NSSound.beep()
+            return
+        }
+        guard let target = items[i].redoStack.popLast() else { return }
+        if reencodingItemID == items[i].id {
+            reencodeTask?.cancel()
+            reencodeGeneration &+= 1
+            reencodingItemID = nil
+        }
+
+        let wasFailed = (items[i].failureMessage != nil)
+        let current = wasFailed ? nil : makeSnapshot(of: items[i], actionName: target.actionName)
+        guard applySnapshot(target, to: i) else {
+            items[i].redoStack.append(target)
+            NSSound.beep()
+            return
+        }
+        if let current {
+            items[i].undoStack.append(current)
+        }
+        var candidates: [URL] = []
+        while items[i].undoStack.count > Self.maxUndoLevels {
+            let dropped = items[i].undoStack.removeFirst()
+            if let folder = dropped.cut?.deletingLastPathComponent() {
+                candidates.append(folder)
+            }
+        }
+        pruneUnreferencedFolders(candidates: candidates, for: items[i])
+        AMRaySoundEngine.shared.playClick(pitch: 1.06)
+    }
+
+    private func applySnapshot(_ target: ItemSnapshot, to index: Int) -> Bool {
+        switch target.state {
+        case .armed:
+            items[index].state = .armed
+            items[index].cut = nil
+            items[index].backdrop = nil
+            items[index].files = []
+            items[index].result = nil
+            items[index].flags = []
+            items[index].area = 0
+            items[index].scale = 0
+            items[index].savedTo = nil
+            items[index].savedFiles = []
+            rayGun = false
+            peekingOriginal = false
+            needsZap = false
+            statusBanner = nil
+            return true
+
+        case .done:
+            guard let cutURL = target.cut else { return false }
+            let folder = cutURL.deletingLastPathComponent()
+            let previousCutFolder = items[index].cut?.deletingLastPathComponent().standardizedFileURL
+            let sameCutFolder = (previousCutFolder == folder.standardizedFileURL)
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                for (url, data) in target.cutData {
+                    try data.write(to: url, options: .atomic)
+                }
+                let image = try RasterImage.load(cutURL)
+                let formats = AppSettings.formats
+                let flatten = AppSettings.flatten
+                var files: [URL] = []
+                for f in formats {
+                    let url = folder.appendingPathComponent(OutputNaming.outputName(for: items[index].source, format: f))
+                    try Exporter.write(image, as: f, to: url, flatten: flatten)
+                    files.append(url)
+                }
+                let keepNames = Set(files.map(\.lastPathComponent) + [".cut.png", ".backdrop.png"])
+                if let existing = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+                    for u in existing where !keepNames.contains(u.lastPathComponent) {
+                        try? FileManager.default.removeItem(at: u)
+                    }
+                }
+                items[index].cut = cutURL
+                items[index].backdrop = target.backdrop
+                items[index].files = files
+                items[index].result = target.result ?? Self.preview(image)
+                items[index].flags = target.flags
+                items[index].area = target.area
+                items[index].scale = target.scale
+                items[index].state = .done
+                peekingOriginal = false
+                needsZap = false
+                if sameCutFolder, let savedFolder = items[index].savedTo {
+                    _ = writeOutputs(for: items[index].id, to: savedFolder, playClick: false)
+                } else {
+                    items[index].savedTo = nil
+                    items[index].savedFiles = []
+                    updateStatusBanner(for: items[index])
+                }
+                return true
+            } catch {
+                statusBanner = error.localizedDescription
+                return false
+            }
+
+        case .queued, .working, .failed:
+            return false
+        }
     }
 
     // MARK: Clipboard & Saving (unified Ray Guns arsenal standard)

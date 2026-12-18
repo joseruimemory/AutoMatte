@@ -535,7 +535,6 @@ private struct SilentEmptyChamber: View {
 /// Câmara com resultado, barra de acções unificada de 40 pt (idêntica ao píxel nas 13 apps) e retoque interactivo.
 struct ItemView: View {
     @EnvironmentObject var store: Store
-    @Environment(\.undoManager) private var undoManager
     let item: Item
     let onPage: Bool
     let page: Color
@@ -733,8 +732,7 @@ struct ItemView: View {
                             let f = min(g.size.width / w, g.size.height / h)
                             let x = Int(((p.x - (g.size.width - w * f) / 2) / f).rounded(.down))
                             let y = Int(((p.y - (g.size.height - h * f) / 2) / f).rounded(.down))
-                            store.shoot(item.id, x: x, y: y, restore: NSEvent.modifierFlags.contains(.option),
-                                        undoManager: undoManager)
+                            store.shoot(item.id, x: x, y: y, restore: NSEvent.modifierFlags.contains(.option))
                         }
                         .onContinuousHover { phase in
                             if case .active(let p) = phase {

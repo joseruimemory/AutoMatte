@@ -63,6 +63,36 @@ struct AutoMatteApp: App {
                     .disabled(store.items.isEmpty)
             }
 
+            CommandGroup(replacing: .undoRedo) {
+                Button(store.undoMenuTitle) {
+                    if let tv = NSApp.keyWindow?.firstResponder as? NSTextView, tv.isEditable {
+                        NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
+                    } else if !DesktopGun.shared.aiming,
+                              let win = NSApp.keyWindow,
+                              win.attachedSheet == nil,
+                              !(win is NSPanel),
+                              (win.identifier?.rawValue.contains("main") == true || win.title == "AutoMatte"),
+                              store.canUndoSelected {
+                        store.undoSelected()
+                    }
+                }
+                .keyboardShortcut("z", modifiers: .command)
+
+                Button(store.redoMenuTitle) {
+                    if let tv = NSApp.keyWindow?.firstResponder as? NSTextView, tv.isEditable {
+                        NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
+                    } else if !DesktopGun.shared.aiming,
+                              let win = NSApp.keyWindow,
+                              win.attachedSheet == nil,
+                              !(win is NSPanel),
+                              (win.identifier?.rawValue.contains("main") == true || win.title == "AutoMatte"),
+                              store.canRedoSelected {
+                        store.redoSelected()
+                    }
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+            }
+
             CommandGroup(replacing: .pasteboard) {
                 Button("Cut") {
                     NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil)

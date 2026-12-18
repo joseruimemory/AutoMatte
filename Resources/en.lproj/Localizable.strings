@@ -133,3 +133,7 @@
 "Cut-out tuning" = "Cut-out tuning";
 "Restore" = "Restore";
 "Touch up: click removes background · ⌥-click restores · ⌘Z undoes" = "Touch up: click removes background · ⌥-click restores · ⌘Z undoes";
+"Undo" = "Undo";
+"Undo %@" = "Undo %@";
+"Redo" = "Redo";
+"Redo %@" = "Redo %@";

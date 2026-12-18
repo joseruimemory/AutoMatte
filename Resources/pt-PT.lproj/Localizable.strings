@@ -133,3 +133,7 @@
 "Cut-out tuning" = "Afinação do recorte";
 "Restore" = "Repor";
 "Touch up: click removes background · ⌥-click restores · ⌘Z undoes" = "Retoque: clique remove fundo · ⌥-clique recupera · ⌘Z desfaz";
+"Undo" = "Desfazer";
+"Undo %@" = "Desfazer %@";
+"Redo" = "Refazer";
+"Redo %@" = "Refazer %@";
