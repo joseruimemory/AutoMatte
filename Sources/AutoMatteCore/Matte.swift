@@ -80,10 +80,13 @@ public struct Matte {
         let free = whole ? [true, true, true, true] : ring.free(o.uniformShare)
         let freeSides = free.filter { $0 }.count
         let uniform = whole || freeSides >= 3
-        // The flood's tolerance follows the background: a clean, pure white needs little, so the flood does not run
-        // into a face of a colour close to it (197326's cream, 6–9 ΔE from white); a noisy one gets up to
-        // `backgroundTolerance`.
-        let tolerance = min(o.backgroundTolerance, max(o.ringTolerance, 3 * ring.noise + 1.5))
+        // At the default tolerance (8), adapt tightly to the background noise: pure white (noise ≈ 0) uses 1.5 ΔE so
+        // the flood does not invade pale tinted lids, while noisy backgrounds rise automatically up to 8. Any explicit
+        // user override (2...30, != 8) is honoured directly and monotonically with no dead zone or sudden cliff.
+        let defaultBgTolerance = MatteOptions().backgroundTolerance
+        let tolerance: Float = o.backgroundTolerance == defaultBgTolerance
+            ? min(o.backgroundTolerance, max(1.5, 3 * ring.noise + 1.5))
+            : o.backgroundTolerance
 
         // 2. The subject mask.
         let photo = source.makeCGImage()

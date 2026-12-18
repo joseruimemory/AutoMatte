@@ -130,3 +130,6 @@
 "Put Down Ray Gun" = "Pousar pistola de raios";
 "Cut" = "Cortar";
 "Select All" = "Seleccionar tudo";
+"Cut-out tuning" = "Afinação do recorte";
+"Restore" = "Repor";
+"Touch up: click removes background · ⌥-click restores · ⌘Z undoes" = "Retoque: clique remove fundo · ⌥-clique recupera · ⌘Z desfaz";

@@ -61,6 +61,7 @@ final class Store: ObservableObject {
     private var reencodeGeneration: UInt64 = 0
     private var queueTask: Task<Void, Never>?
     private var reencodeTask: Task<Void, Never>?
+    private var reencodingItemID: UUID?
     private var flashTask: Task<Void, Never>?
 
     var selected: Item? { items.first { $0.id == selection } ?? items.last }
@@ -118,8 +119,11 @@ final class Store: ObservableObject {
             zapGeneration &+= 1
             reencodeGeneration &+= 1
             running = false
-            for idx in items.indices where items[idx].isWorking || items[idx].isQueued {
-                items[idx].state = .armed
+            reencodingItemID = nil
+            for idx in items.indices {
+                if items[idx].isWorking || items[idx].isQueued {
+                    items[idx].state = .armed
+                }
                 items[idx].busy = false
             }
             needsZap = false
@@ -169,8 +173,11 @@ final class Store: ObservableObject {
         needsZap = false
         statusBanner = nil
 
-        for idx in items.indices where items[idx].isWorking {
-            items[idx].state = .armed
+        reencodingItemID = nil
+        for idx in items.indices {
+            if items[idx].isWorking {
+                items[idx].state = .armed
+            }
             items[idx].busy = false
         }
 
@@ -197,19 +204,29 @@ final class Store: ObservableObject {
         reencodeGeneration &+= 1
         let myGen = reencodeGeneration
         let id = item.id, source = item.source
+        if let prevID = reencodingItemID, prevID != id,
+           let prevIdx = items.firstIndex(where: { $0.id == prevID }) {
+            items[prevIdx].busy = false
+        }
+        reencodingItemID = id
         let formats = AppSettings.formats, flatten = AppSettings.flatten
-        let folder = Self.workRoot.appendingPathComponent(id.uuidString, isDirectory: true)
+        let folder = cutURL.deletingLastPathComponent()
+        let myZapGen = zapGeneration
         items[i].busy = true
         reencodeTask = Task.detached(priority: .userInitiated) {
             let outcome: Result<[URL], Error> = Result {
+                try Task.checkCancellation()
                 let image = try RasterImage.load(cutURL)
+                try Task.checkCancellation()
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 var files: [URL] = []
                 for f in formats {
+                    try Task.checkCancellation()
                     let url = folder.appendingPathComponent(OutputNaming.outputName(for: source, format: f))
                     try Exporter.write(image, as: f, to: url, flatten: flatten)
                     files.append(url)
                 }
+                try Task.checkCancellation()
                 let keepNames = Set(files.map(\.lastPathComponent) + [".cut.png", ".backdrop.png"])
                 if let existing = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
                     for u in existing where !keepNames.contains(u.lastPathComponent) {
@@ -219,7 +236,8 @@ final class Store: ObservableObject {
                 return files
             }
             await MainActor.run {
-                guard myGen == self.reencodeGeneration, !Task.isCancelled else { return }
+                guard myGen == self.reencodeGeneration, myZapGen == self.zapGeneration, !Task.isCancelled else { return }
+                self.reencodingItemID = nil
                 guard let idx = self.items.firstIndex(where: { $0.id == id }) else { return }
                 self.items[idx].busy = false
                 if case .success(let files) = outcome {
@@ -252,6 +270,7 @@ final class Store: ObservableObject {
         zapGeneration &+= 1
         reencodeGeneration &+= 1
         running = false
+        reencodingItemID = nil
         needsZap = false
         peekingOriginal = false
         showChamberFlash = false
@@ -303,9 +322,12 @@ final class Store: ObservableObject {
         let id = items[index].id, source = items[index].source
         let fromDesktopGun = items[index].besideSource
         let options = AppSettings.options, formats = AppSettings.formats, flatten = AppSettings.flatten
-        let folder = Self.workRoot.appendingPathComponent(id.uuidString, isDirectory: true)
         zapGeneration &+= 1
         let myGen = zapGeneration
+        // Generation-isolated subfolder guarantees a cancelled recut can never overwrite active outputs on disk.
+        let folder = Self.workRoot
+            .appendingPathComponent(id.uuidString, isDirectory: true)
+            .appendingPathComponent("g\(myGen)", isDirectory: true)
 
         if !fromDesktopGun {
             AMRaySoundEngine.shared.playZap()
@@ -315,9 +337,11 @@ final class Store: ObservableObject {
         queueTask = Task.detached(priority: .userInitiated) {
             let outcome: Result<Processed, Error> = Result {
                 let r = try Matte(options: options).process(source)
+                try Task.checkCancellation()
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 var files: [URL] = []
                 for f in formats {
+                    try Task.checkCancellation()
                     let url = folder.appendingPathComponent(OutputNaming.outputName(for: source, format: f))
                     try Exporter.write(r.image, as: f, to: url, flatten: flatten)
                     files.append(url)
@@ -329,9 +353,14 @@ final class Store: ObservableObject {
                     backdrop = folder.appendingPathComponent(".backdrop.png")
                     try Exporter.write(b, as: .png, to: backdrop!)
                 }
+                try Task.checkCancellation()
                 return Processed(result: r, preview: Self.preview(r.image), files: files, cut: cut, backdrop: backdrop)
             }
-            await MainActor.run { self.finish(id, generation: myGen, outcome: outcome) }
+            if Task.isCancelled {
+                try? FileManager.default.removeItem(at: folder)
+                return
+            }
+            await MainActor.run { self.finish(id, generation: myGen, folder: folder, outcome: outcome) }
         }
     }
 
@@ -361,10 +390,14 @@ final class Store: ObservableObject {
         }
     }
 
-    private func finish(_ id: UUID, generation: UInt64, outcome: Result<Processed, Error>) {
-        guard generation == zapGeneration else { return }
+    private func finish(_ id: UUID, generation: UInt64, folder: URL, outcome: Result<Processed, Error>) {
+        guard generation == zapGeneration else {
+            try? FileManager.default.removeItem(at: folder)
+            return
+        }
         running = false
         if let i = items.firstIndex(where: { $0.id == id }) {
+            let previousFolder = items[i].cut?.deletingLastPathComponent()
             switch outcome {
             case .success(let p):
                 let r = p.result
@@ -381,11 +414,15 @@ final class Store: ObservableObject {
                 lifetimeCuts += 1
                 UserDefaults.standard.set(lifetimeCuts, forKey: "automatte.lifetime")
                 updateStatusBanner(for: items[i])
+                if let previousFolder, previousFolder.standardizedFileURL != folder.standardizedFileURL {
+                    try? FileManager.default.removeItem(at: previousFolder)
+                }
                 // Desktop Ray Gun shots save immediately beside the original (matching all sibling Ray Guns).
                 if items[i].besideSource {
                     _ = writeOutputs(for: id, to: items[i].source.deletingLastPathComponent(), playClick: false)
                 }
             case .failure(let error):
+                try? FileManager.default.removeItem(at: folder)
                 items[i].state = .failed(error.localizedDescription)
                 statusBanner = error.localizedDescription
             }
@@ -405,6 +442,7 @@ final class Store: ObservableObject {
         if restore && backdropURL == nil { NSSound.beep(); return }
         let files = items[i].files, flatten = AppSettings.flatten
         let tolerance = AppSettings.options.backgroundTolerance
+        let myGen = zapGeneration
         items[i].busy = true
         Task.detached(priority: .userInitiated) {
             let outcome: Result<(NSImage?, [URL: Data])?, Error> = Result {
@@ -426,6 +464,8 @@ final class Store: ObservableObject {
                 return (Self.preview(shot), before)
             }
             await MainActor.run {
+                // Ignore stale touch-up result if a full recut superseded this generation (before clearing busy!).
+                guard myGen == self.zapGeneration else { return }
                 guard let i = self.items.firstIndex(where: { $0.id == id }) else { return }
                 self.items[i].busy = false
                 switch outcome {

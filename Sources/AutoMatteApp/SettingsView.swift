@@ -69,7 +69,7 @@ struct SettingsView: View {
                 LabeledContent("Background tolerance") {
                     HStack {
                         Slider(value: $bgTolerance, in: 2...30, step: 1)
-                        Text("\(Int(bgTolerance))").monospacedDigit().frame(width: 44, alignment: .trailing)
+                        Text(bgTolerance == 8.0 ? "Auto" : "\(Int(bgTolerance))").monospacedDigit().frame(width: 44, alignment: .trailing)
                     }
                 }
                 LabeledContent("Shadow tolerance") {

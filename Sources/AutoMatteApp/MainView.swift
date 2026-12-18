@@ -8,6 +8,9 @@ struct MainView: View {
     @ObservedObject private var gun = DesktopGun.shared
     @State private var targeted = false
     @State private var isMuted = AMRaySoundEngine.shared.isMuted
+    @State private var showTuning = false
+    @AppStorage(Keys.bgTolerance) private var bgTolerance = 8.0
+    @AppStorage(Keys.shadowTolerance) private var shadowTolerance = 60.0
     @AppStorage(Keys.pageColor) private var pageColor = "DAE8F0"
     @AppStorage(Keys.formats) private var rawFormats = OutputFormat.png.rawValue
     @AppStorage("previewOnPage") private var onPage = false
@@ -77,6 +80,27 @@ struct MainView: View {
             }
             .buttonStyle(AMKeycapButtonStyle(isActive: gun.aiming, isCompact: true))
             .help("Ray gun on Desktop and Finder (⌥⌘Z)")
+
+            Button {
+                showTuning.toggle()
+                AMRaySoundEngine.shared.playClick()
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 14)
+            }
+            .buttonStyle(AMKeycapButtonStyle(isActive: showTuning || bgTolerance != 8.0 || shadowTolerance != 60.0, isCompact: true))
+            .help("Cut-out tuning")
+            .popover(isPresented: $showTuning, arrowEdge: .bottom) {
+                CutTunePopover(
+                    bgTolerance: $bgTolerance,
+                    shadowTolerance: $shadowTolerance,
+                    canRecut: store.canZap,
+                    isBusy: store.selected?.isWorking == true || store.selected?.busy == true,
+                    onChange: { store.markNeedsZap() },
+                    onRecut: { store.reprocessSelected() }
+                )
+            }
 
             Button {
                 isMuted.toggle()
@@ -353,6 +377,91 @@ struct MainView: View {
             store.add(urls.sorted { $0.lastPathComponent < $1.lastPathComponent })
         }
         return true
+    }
+}
+
+/// Popover rápido de afinação de recorte (Tolerância de fundo e sombra) sem sair da janela principal.
+private struct CutTunePopover: View {
+    @Binding var bgTolerance: Double
+    @Binding var shadowTolerance: Double
+    let canRecut: Bool
+    let isBusy: Bool
+    let onChange: () -> Void
+    let onRecut: () -> Void
+
+    private var isModified: Bool { bgTolerance != 8.0 || shadowTolerance != 60.0 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Cut-out tuning")
+                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                    .tracking(0.6)
+                    .foregroundColor(AMTheme.ink)
+                Spacer()
+                if isModified {
+                    Button("Restore") {
+                        bgTolerance = 8.0
+                        shadowTolerance = 60.0
+                        AMRaySoundEngine.shared.playClick()
+                        onChange()
+                    }
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .buttonStyle(.plain)
+                    .foregroundColor(AMTheme.rayVermilion)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Background tolerance")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(AMTheme.inkSoft)
+                    Spacer()
+                    Text(bgTolerance == 8.0 ? "Auto" : "\(Int(bgTolerance))")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundColor(AMTheme.ink)
+                }
+                Slider(value: $bgTolerance, in: 2...30, step: 1)
+                    .onChange(of: bgTolerance) { _, _ in onChange() }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Shadow tolerance")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(AMTheme.inkSoft)
+                    Spacer()
+                    Text("\(Int(shadowTolerance))")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundColor(AMTheme.ink)
+                }
+                Slider(value: $shadowTolerance, in: 0...80, step: 1)
+                    .onChange(of: shadowTolerance) { _, _ in onChange() }
+            }
+
+            Text("Touch up: click removes background · ⌥-click restores · ⌘Z undoes")
+                .font(.system(size: 10))
+                .foregroundColor(AMTheme.inkMuted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if canRecut {
+                Button {
+                    onRecut()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: isBusy ? "sparkles" : "bolt.fill")
+                            .font(.system(size: 10, weight: .bold))
+                        Text(LocalizedStringKey(isBusy ? "CUTTING_BTN" : "RECUT_BTN"))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(AMZapTriggerButtonStyle())
+                .disabled(isBusy)
+            }
+        }
+        .padding(14)
+        .frame(width: 260)
     }
 }
 

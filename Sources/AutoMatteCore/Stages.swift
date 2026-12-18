@@ -100,13 +100,18 @@ enum Shadow {
     /// the background, where the edge of a shadow meets it, nor next to the object, where its edge blends in.
     static func connectedCandidates(lab: [Lab], foreground fg: [Bool], width w: Int, height h: Int,
                                     background bg: Lab, maxChroma: Float, tolerance: Float,
-                                    maxRoughness: Float = .infinity, faceMinSize: Int = 5000,
+                                    maxRoughness: Float = .infinity, faceMinSize: Int = 400,
                                     faceMaxDarkness: Float = 8, faceMinChroma: Float = 3) -> [Bool] {
         let n = w * h
         var candidate = [Bool](repeating: false, count: n)
         for i in 0..<n where fg[i] {
             let p = lab[i]
-            candidate[i] = p.chroma < maxChroma && p.l < bg.l && p.l > bg.l - tolerance
+            let darkness = bg.l - p.l
+            let colorShift = hypot(p.a - bg.a, p.b - bg.b)
+            // A real cast shadow darkens the background without introducing strong hue relative to its darkness;
+            // bright pastel highlights (e.g. pale cyan or cream product lids with ΔC > 2.8 at small ΔL) are pigment, not shadow.
+            let neutralEnough = colorShift <= max(2.8, 0.65 * darkness)
+            candidate[i] = p.chroma < maxChroma && neutralEnough && darkness > 0 && darkness < tolerance
         }
         var art = [Bool](repeating: false, count: n)
         if maxRoughness.isFinite {

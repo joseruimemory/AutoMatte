@@ -248,6 +248,57 @@ final class SyntheticTests: XCTestCase {
         }
         XCTAssertThrowsError(try Matte(options: options, maskProvider: FakeMask { _, _ in nil }).process(img))
     }
+
+    /// A pale cyan-tinted top lid on a pure white studio background (Skip & Loafer box set) where Vision misses
+    /// the lid, while a neutral grey cast shadow sits underneath: the tinted lid stays and the grey shadow goes.
+    func testPaleTintedTopLidStaysWhileGreyShadowGoes() throws {
+        let front = CGRect(x: 160, y: 120, width: 280, height: 220)
+        let lid = CGRect(x: 160, y: 80, width: 280, height: 40)
+        let img = Draw.image(w, h) { ctx in
+            ctx.setFillColor(Draw.rgb(0.80, 0.80, 0.80))
+            ctx.fillEllipse(in: CGRect(x: 140, y: 330, width: 320, height: 42))
+            // Pale cyan top lid (RGB 244,254,254 — ΔE ≈ 3.6, C*ab ≈ 3.5) with thin printed outline
+            ctx.setFillColor(Draw.rgb(244.0 / 255.0, 254.0 / 255.0, 254.0 / 255.0))
+            ctx.fill(lid)
+            ctx.setFillColor(Draw.rgb(214.0 / 255.0, 210.0 / 255.0, 209.0 / 255.0))
+            ctx.fill(CGRect(x: 240, y: 96, width: 120, height: 6))
+            ctx.setFillColor(Draw.rgb(0.30, 0.55, 0.72))
+            ctx.fill(front)
+        }
+        // Vision mask sees only the front face and misses the pale cyan top lid completely
+        let r = try Matte(options: options, maskProvider: FakeMask { w, h in Draw.mask(w, h, [front]) }).process(img)
+        let lidPixels = (86..<114).flatMap { y in (170..<430).map { y * self.w + $0 } }
+        let shadowPixels = (350..<368).flatMap { y in (160..<440).map { y * self.w + $0 } }
+        XCTAssertGreaterThan(Check.opaqueShare(r, lidPixels), 0.99, "pale cyan top lid must not be eaten as shadow")
+        XCTAssertLessThan(Check.opaqueShare(r, shadowPixels), 0.02, "neutral grey cast shadow must go")
+    }
+
+    /// Explicit background tolerance overrides (below or above the default 8) must act monotonically on a clean
+    /// white background without being stuck at a 1.5 floor or jumping abruptly at 8 → 9.
+    func testExplicitBackgroundToleranceOverridesAutoMonotonically() throws {
+        // Off-white rim with ΔE ≈ 5 from pure white around a dark core
+        let rim = CGRect(x: 150, y: 100, width: 300, height: 240)
+        let core = CGRect(x: 220, y: 150, width: 160, height: 140)
+        let img = Draw.image(w, h) { ctx in
+            ctx.setFillColor(Draw.rgb(0.96, 0.94, 0.96)) // ΔE ≈ 5.5 from pure white
+            ctx.fill(rim)
+            ctx.setFillColor(Draw.rgb(0.20, 0.25, 0.45))
+            ctx.fill(core)
+        }
+        var strict = options
+        strict.backgroundTolerance = 3
+        strict.shadowTolerance = 0
+        let rStrict = try Matte(options: strict, maskProvider: FakeMask { w, h in Draw.mask(w, h, [core]) }).process(img)
+
+        var loose = options
+        loose.backgroundTolerance = 7
+        loose.shadowTolerance = 0
+        let rLoose = try Matte(options: loose, maskProvider: FakeMask { w, h in Draw.mask(w, h, [core]) }).process(img)
+
+        let rimPixels = (110..<140).flatMap { y in (160..<440).map { y * self.w + $0 } }
+        XCTAssertGreaterThan(Check.opaqueShare(rStrict, rimPixels), 0.99, "tolerance 3 must keep ΔE 5.5 rim")
+        XCTAssertLessThan(Check.opaqueShare(rLoose, rimPixels), 0.02, "explicit tolerance 7 must flood ΔE 5.5 rim")
+    }
 }
 
 final class NamingTests: XCTestCase {
