@@ -854,8 +854,15 @@ final class Store: ObservableObject {
 
     func saveCurrentAs() {
         guard let item = selected, item.isDone, !item.files.isEmpty else { return }
+        let tmpPath = FileManager.default.temporaryDirectory.standardizedFileURL.path
+        let sourceFolder: URL? = item.source.standardizedFileURL.path.hasPrefix(tmpPath)
+            ? nil
+            : item.source.deletingLastPathComponent()
         if item.files.count == 1, let file = item.files.first {
             let panel = NSSavePanel()
+            if let sourceFolder {
+                panel.directoryURL = sourceFolder
+            }
             if let ut = UTType(filenameExtension: file.pathExtension) {
                 panel.allowedContentTypes = [ut]
             }
@@ -876,6 +883,9 @@ final class Store: ObservableObject {
             }
         } else {
             let panel = NSOpenPanel()
+            if let sourceFolder {
+                panel.directoryURL = sourceFolder
+            }
             panel.canChooseFiles = false
             panel.canChooseDirectories = true
             panel.canCreateDirectories = true
