@@ -25,18 +25,23 @@ public struct RasterImage {
     @inline(__always) public func alpha(_ i: Int) -> Float { pixels[i * 4 + 3] }
 }
 
-public enum RasterError: Error, CustomStringConvertible {
+public enum RasterError: LocalizedError, CustomStringConvertible {
     case unreadable(URL)
     case cannotDraw
     case cannotWrite(URL, String)
 
-    public var description: String {
+    public var errorDescription: String? {
         switch self {
-        case .unreadable(let url): return "Cannot read image: \(url.lastPathComponent)"
-        case .cannotDraw: return "Cannot draw image"
-        case .cannotWrite(let url, let type): return "Cannot write \(type) to \(url.path)"
+        case .unreadable(let url):
+            return String(format: NSLocalizedString("Cannot read image: %@", comment: ""), url.lastPathComponent)
+        case .cannotDraw:
+            return NSLocalizedString("Cannot draw image", comment: "")
+        case .cannotWrite(let url, let type):
+            return String(format: NSLocalizedString("Cannot write %@ to %@", comment: ""), type, url.path)
         }
     }
+
+    public var description: String { errorDescription ?? "" }
 }
 
 public extension RasterImage {

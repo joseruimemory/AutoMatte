@@ -1,5 +1,5 @@
-/* AutoMatte — Português (Portugal) */
-"AutoMatte" = "AutoMatte";
+/* AutoMatte Ray — Português (Portugal) */
+"AutoMatte Ray" = "AutoMatte Ray";
 "Page colour" = "Cor da página";
 "Show the result on the page colour instead of the checkerboard" = "Mostrar o resultado sobre a cor da página em vez do xadrez";
 "Drop images here" = "Larga aqui as imagens";
@@ -51,10 +51,10 @@
 "Ray Gun" = "Tiro da pistola";
 "Bring Back" = "Devolver";
 "Ray Gun in the Finder" = "Pistola de raios no Finder";
-"Show AutoMatte" = "Mostrar o AutoMatte";
-"Quit AutoMatte" = "Sair do AutoMatte";
+"Show AutoMatte Ray" = "Mostrar o AutoMatte Ray";
+"Quit AutoMatte Ray" = "Sair do AutoMatte Ray";
 "The ray gun needs Accessibility" = "A pistola precisa da Acessibilidade";
-"To know which picture is under the gun, AutoMatte needs the Accessibility permission. Turn AutoMatte on in System Settings › Privacy & Security › Accessibility, then press ⌥⌘Z again." = "Para saber que imagem está debaixo da mira, o AutoMatte precisa da autorização de Acessibilidade. Liga o AutoMatte em Definições do Sistema › Privacidade e segurança › Acessibilidade e carrega outra vez em ⌥⌘Z.";
+"To know which picture is under the gun, AutoMatte Ray needs the Accessibility permission. Turn AutoMatte Ray on in System Settings › Privacy & Security › Accessibility, then press ⌥⌘Z again." = "Para saber que imagem está debaixo da mira, o AutoMatte Ray precisa da autorização de Acessibilidade. Liga o AutoMatte Ray em Definições do Sistema › Privacidade e segurança › Acessibilidade e carrega outra vez em ⌥⌘Z.";
 "Open System Settings" = "Abrir as Definições do Sistema";
 "Cancel" = "Cancelar";
 "Nothing under the gun (Accessibility did not answer)." = "Nada debaixo da mira (a Acessibilidade não respondeu).";
@@ -90,7 +90,7 @@
 "READY" = "PRONTO";
 "CHECK" = "VERIFICAR";
 "Cutting: %@" = "A recortar: %@";
-"AUTOMATTE · PNG CUT-OUT" = "AUTOMATTE · RECORTE PNG";
+"AUTOMATTE RAY · PNG CUT-OUT" = "AUTOMATTE RAY · RECORTE PNG";
 "Click a picture on the Desktop or in Finder · Esc to put it down" = "Clica numa imagem no Desktop ou Finder · Esc pousa";
 
 "Saves beside the original (⌥-click Save for Save As…)." = "Guarda ao lado da imagem original (⌥-clique em Guardar para Guardar como…).";
@@ -137,3 +137,39 @@
 "Undo %@" = "Desfazer %@";
 "Redo" = "Refazer";
 "Redo %@" = "Refazer %@";
+
+/* Raybox parity, 24-Dec-2026: DESCARREGADA, the engine switch and the touch-up brushes. */
+"AUTOMATTE RAY" = "AUTOMATTE RAY";
+"EMPTY" = "DESCARREGADA";
+"Empty: adjust a setting or load another image to fire again (⌘↩)" = "Descarregada: afina um parâmetro ou carrega outra imagem para voltar a disparar (⌘↩)";
+"STUDIO" = "ESTÚDIO";
+"AI SUBJECT" = "SUJEITO IA";
+"Studio: colour cut, cast-shadow removal and the subject mask" = "Estúdio: recorte pela cor, remoção da sombra e máscara do objecto";
+"AI subject: Apple's subject mask alone" = "Sujeito IA: só a máscara do objecto da Apple";
+"Touch up: pick Magic (click), the Erase brush or the Restore brush under the result. ⌘Z undoes." = "Retoque: escolhe Mágico (clique), o pincel de Apagar ou o de Repor por baixo do resultado. ⌘Z desfaz.";
+"MAGIC" = "MÁGICO";
+"ERASE" = "APAGAR";
+"RESTORE" = "REPOR";
+"Erase brush: drag over what should go. ⌘Z undoes." = "Pincel de apagar: arrasta sobre o que deve sair. ⌘Z desfaz.";
+"Restore brush: drag to paint the original back. ⌘Z undoes." = "Pincel de repor: arrasta para repor o original. ⌘Z desfaz.";
+"BRUSH_S" = "P";
+"BRUSH_M" = "M";
+"BRUSH_L" = "G";
+"Brush size (S · M · L)" = "Tamanho do pincel (P · M · G)";
+"CLICK TO ERASE REGION" = "CLICA PARA APAGAR ZONA";
+"DRAG TO ERASE" = "ARRASTA PARA APAGAR";
+"DRAG TO RESTORE ORIGINAL" = "ARRASTA PARA REPOR ORIGINAL";
+"No pixels changed at that spot" = "Nenhum píxel alterado nesse ponto";
+"Erase Stroke" = "Traço de apagar";
+"Restore Stroke" = "Traço de repor";
+
+/* Round 2 of the parity audit, 24-Dec-2026: engine errors, the restore brush on the square canvas, number labels. */
+"No object found to cut out" = "Não há nenhum objecto para recortar";
+"Visual analysis error: %@" = "Erro de análise visual: %@";
+"Cannot read image: %@" = "Não foi possível ler a imagem: %@";
+"Cannot draw image" = "Não foi possível desenhar a imagem";
+"Cannot write %@ to %@" = "Não foi possível gravar %@ em %@";
+"Restore brush: not on the square canvas, which has no photo behind the cut-out." = "Pincel de repor: não serve na tela quadrada, que não tem a fotografia por trás do recorte.";
+"%lld" = "%lld";
+"%lld %%" = "%lld %%";
+"%lld px" = "%lld px";

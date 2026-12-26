@@ -1,20 +1,20 @@
-<p align="center"><img src="docs/icon.png" width="128" alt="AutoMatte icon"></p>
+<p align="center"><img src="docs/icon.png" width="128" alt="AutoMatte Ray icon"></p>
 
-# AutoMatte
+# AutoMatte Ray
 
 A small native Mac app (and a command-line tool) that takes product photos of box sets, slipcases and special
 editions and removes the background. Drop the photo on the window, drag the clean image out.
 
 Publisher photos of boxed products arrive in every possible framing: some fill the frame, some float small in a sea of
-white, many carry a soft shadow on the floor. AutoMatte cuts the object out and, by default, crops the image to the
+white, many carry a soft shadow on the floor. AutoMatte Ray cuts the object out and, by default, crops the image to the
 object's edges, with the photo's own pixels: it is never enlarged (that adds no detail), only made smaller when its
 longest side passes the size limit. A shop that places its images by area (the same visual weight for a tall book and
-a wide box set) does that when it shows them. Optionally, AutoMatte puts every object on a square canvas instead,
+a wide box set) does that when it shows them. Optionally, AutoMatte Ray puts every object on a square canvas instead,
 scaled so that its *area*, not its bounding box, covers a fixed share of it.
 
 ![Before and after](docs/before-after.png)
 
-*Made-up product photos (top) and what AutoMatte makes of them on the square canvas (bottom), shown on a page colour.
+*Made-up product photos (top) and what AutoMatte Ray makes of them on the square canvas (bottom), shown on a page colour.
 The shadows are gone, and the three objects now carry the same visual weight. The wide one could not grow to the target
 area without breaking the margin, so it is flagged for review instead of being cropped.*
 
@@ -27,19 +27,17 @@ telemetry, no downloaded models.
   ImageIO reads.
 - The background is swept away, and the result appears on a checkerboard, or on your page colour with the toolbar
   toggle. Hold the eye button to see the original.
-- Drag the result out to the Finder or to another app, or press **Save** (⌘S) to write it to the output folder. A file
-  of the same name already there goes to the Trash.
-- If the file name starts with a six-digit SKU (`205065.jpg.avif`), the output is named after it (`205065.png`) and,
-  if you want, saved automatically. Otherwise a SKU field lets you type one before saving; leave it empty to keep the
-  base name (`81Hf37YX6ML._SL1500_.jpg.avif` → `81Hf37YX6ML.png`). An image marked Check is never saved
-  automatically; **Save All** (⇧⌘S) saves every finished image, once you have looked at them.
+- Drag the result out to the Finder or to another app, or press **Save** (⌘S) to write it beside the original as
+  `<original>-automatte.png` (and `.jpg`, `.avif`, as chosen); a name already taken gets `-2`, `-3`, …, so nothing is
+  ever written over. **Save As** (⇧⌘S, or ⌥-click Save) asks where; **Save All** saves every finished image beside its
+  original. Naming the output after a six-digit SKU is for the command-line tool (`--sku`).
 - **Ray gun** (the scope button in the toolbar): click a piece of background the cut left behind, and it goes, with
   a soft edge, as in the automatic cut; Option-click brings back a piece that went by mistake (the white top of a box).
-  The image is cut to the object again, the outputs are written again (and saved again if they had been saved), and
-  ⌘Z undoes each shot. While you aim, a loupe beside the sight shows the result four times larger.
+  The image is cut to the object again, and ⌘Z undoes each shot. A touched-up result counts as not saved: the next
+  Save writes a new file beside the first, never over it. While you aim, a loupe beside the sight shows the result four times larger.
 - **Ray gun in the Finder**, as AppZapper's: ⌥⌘Z, or the scope in the menu bar, puts the gun in the pointer over every
   screen; click a picture on the Desktop or in any Finder view (Icons, List, Columns, or Gallery preview), and its background goes, with the PNG beside it (named
-  after the SKU; nothing of yours is replaced, a name already taken gets «-AutoMatte»). Esc, a right click or ⌥⌘Z put
+  `<original>-automatte.png`; nothing of yours is replaced, a name already taken gets `-2`, `-3`, …). Esc, a right click or ⌥⌘Z put
   it down. macOS asks once for the Accessibility permission, to know which file is under the gun (with the ad-hoc
   signature of a local build, it may ask again after each build). The app stays in the menu bar when its window is
   closed; quit it from there or with ⌘Q.
@@ -79,7 +77,8 @@ automatte *.avif -o out/ --json
 | `--format` | png | any of `png`, `jpeg`, `avif`, comma separated |
 | `--flatten` | FFFFFF | background colour for JPEG |
 | `--bg-tolerance` | 8 | the most ΔE a pixel reached from the border may be from the background colour; the flood uses less on a clean background (3 on a pure white), following how much the background itself varies |
-| `--shadow-tolerance` | 60 | how much darker than the background (L\*) a cast shadow can be (it may be slightly tinted, chroma below 14) |
+| `--shadow-tolerance` | 45 | how much darker than the background (L\*) a cast shadow can be (it may be slightly tinted, chroma below 10) |
+| `--vision-only` | off | Apple's subject mask alone, even on a plain background (the app's AI SUBJECT engine) |
 | `--centroid` | off | with `--square`: centre on the alpha centroid instead of the bounding box |
 | `--sku` | | name the output after this SKU (single image only) |
 | `--json` | off | machine-readable report |
@@ -103,7 +102,7 @@ plain and the subject mask keeps much less than the colour does, the image is ma
   times its spread, up to `--bg-tolerance`). A face of a colour close to white (a cream cover) is not walked into. White *inside* the object stays, because the walk never gets there, and a
   saturated band at the base of a box stays, because it is not background-coloured. This is where Vision alone
   fails: it tends to eat patterned bands at the base of box sets.
-- **Shadow candidates** (`S`): pixels the flood kept that are neutral or slightly tinted (chroma below 14: studio
+- **Shadow candidates** (`S`): pixels the flood kept that are neutral or slightly tinted (chroma below 10: studio
   shadows are often a little blue), darker than the background but not by more than the shadow tolerance, smooth,
   and connected to the background. Smooth because printed art is grainy: a grey drawing at the box's bottom edge,
   next to the shadow, has grain (how far each pixel is from the median of its neighbours), the shadow has none, so the
@@ -112,7 +111,7 @@ plain and the subject mask keeps much less than the colour does, the image is ma
   cast shadow darkens towards what casts it, and on a white background it is grey.
 - **Subject mask** (`M_vision`): Apple's on-device subject lifting (`VNGenerateForegroundInstanceMaskRequest`), all
   instances merged.
-- **Faces**: rectangles found with full confidence (`VNDetectRectanglesRequest`), a box's front and spine. A face the
+- **Faces**: rectangles found with high confidence (`VNDetectRectanglesRequest`), a box's front and spine. A face the
   flood mostly kept is filled in, and counts as subject: cover art that runs white into the white background at the
   box's edge (clouds, snow) stays, also when the subject lifting took a figure in the cover art for the subject.
 - **Final mask** = `M_flood − (S ∩ ¬M_vision)`, plus the parts of the subject mask's confident core that touch it.
@@ -149,12 +148,12 @@ Requires macOS 14 or later and Xcode 15 or later (Swift 5.10).
 
 ```sh
 swift test -c release       # the tests (seconds; a debug build takes a couple of minutes)
-./Scripts/build-app.sh      # build/AutoMatte.app and build/automatte, ad-hoc signed
+./Scripts/build-app.sh      # build/AutoMatte Ray.app and build/automatte, ad-hoc signed
 ```
 
 `swift Scripts/make-icon.swift` redraws the icon.
 
-The app is signed with the first Developer ID certificate in the keychain (or `AUTOMATTE_SIGN_IDENTITY`), ad hoc without one. The same certificate every time keeps the Accessibility permission across builds. To share the binary, notarise it as well.
+With `RAYGUN_SIGN_IDENTITY` set to a Developer ID certificate, the app and the tool are signed with the hardened runtime and a secure timestamp, as notarisation requires (the same variable serves all the Ray Guns); without it they are signed ad hoc, for this Mac only. The same certificate every time keeps the Accessibility permission across builds. To share the binary, notarise it as well.
 
 ## Tests
 

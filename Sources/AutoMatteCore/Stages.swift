@@ -56,14 +56,18 @@ enum Background {
 enum FloodFill {
     /// Everything the background cannot reach from the border, walking only through pixels within `tolerance`
     /// of the background colour. White inside the object stays, because the walk never gets there. The walk starts
-    /// only from the sides in `from` (top, bottom, left, right): never from a side the object runs off.
+    /// only from the sides in `from` (top, bottom, left, right): never from a side the object runs off. Where the
+    /// subject mask is at least `barrierThreshold` sure, the walk does not go either (Raybox, 19-Dec-2026: a white
+    /// cover face inside the subject is the object's, however close to the background it is).
     static func foreground(lab: [Lab], width w: Int, height h: Int, background: Lab, tolerance: Float,
-                           from sides: [Bool] = [true, true, true, true]) -> [Bool] {
+                           from sides: [Bool] = [true, true, true, true],
+                           barrier: [Float]? = nil, barrierThreshold: Float = 0.65) -> [Bool] {
         let n = w * h
         var reached = [Bool](repeating: false, count: n)
         var queue: [Int] = []
         queue.reserveCapacity(n / 2)
         func seed(_ i: Int) {
+            if let barrier, barrier[i] >= barrierThreshold { return }
             if !reached[i] && lab[i].distance(to: background) < tolerance {
                 reached[i] = true
                 queue.append(i)
@@ -98,20 +102,29 @@ enum Shadow {
     /// smooth, where printed art is grainy (Rui, 13-Dec-2026, 195012: the rule ate into the grey art at the box's
     /// bottom edge): a pixel with a grain of `maxRoughness` or more (see `roughness`) is art. Not within 2 pixels of
     /// the background, where the edge of a shadow meets it, nor next to the object, where its edge blends in.
+    ///
+    /// Raybox's tuning of 19-Dec-2026: a tighter pastel guard (a colour shift up to 0.55 × the darkness, at least
+    /// 2.8, the floor the audit of 24-Dec-2026 kept: at 2.4 near-white compression noise under an edge stayed as a
+    /// light sliver), the colour shift kept under `maxChroma` too; a shadow meets the backdrop softly, so the walk starts only
+    /// from pixels at most 24 L* darker than the background; and it goes on only through steps of at most ΔE 7.5,
+    /// because a shadow varies smoothly where drawn outlines and the object's corners jump. Above `defaultTolerance`
+    /// both guards relax step by step (fully at +35), so a hard studio shadow can still be taken away on demand.
     static func connectedCandidates(lab: [Lab], foreground fg: [Bool], width w: Int, height h: Int,
                                     background bg: Lab, maxChroma: Float, tolerance: Float,
                                     maxRoughness: Float = .infinity, faceMinSize: Int = 400,
-                                    faceMaxDarkness: Float = 8, faceMinChroma: Float = 3) -> [Bool] {
+                                    faceMaxDarkness: Float = 8, faceMinChroma: Float = 3,
+                                    defaultTolerance: Float = MatteOptions.defaultShadowTolerance) -> [Bool] {
         let n = w * h
+        guard tolerance > 0.01 else { return [Bool](repeating: false, count: n) }
         var candidate = [Bool](repeating: false, count: n)
         for i in 0..<n where fg[i] {
             let p = lab[i]
             let darkness = bg.l - p.l
             let colorShift = hypot(p.a - bg.a, p.b - bg.b)
             // A real cast shadow darkens the background without introducing strong hue relative to its darkness;
-            // bright pastel highlights (e.g. pale cyan or cream product lids with ΔC > 2.8 at small ΔL) are pigment, not shadow.
-            let neutralEnough = colorShift <= max(2.8, 0.65 * darkness)
-            candidate[i] = p.chroma < maxChroma && neutralEnough && darkness > 0 && darkness < tolerance
+            // bright pastel highlights (pale cyan or cream product lids) are pigment, not shadow.
+            let neutralEnough = colorShift <= max(2.8, 0.55 * darkness)
+            candidate[i] = colorShift < maxChroma && p.chroma < maxChroma && neutralEnough && darkness > 0 && darkness < tolerance
         }
         var art = [Bool](repeating: false, count: n)
         if maxRoughness.isFinite {
@@ -135,10 +148,13 @@ enum Shadow {
         }
         var connected = [Bool](repeating: false, count: n)
         var queue: [Int] = []
+        let extra = max(0, min(1, (tolerance - defaultTolerance) / 35))
+        let seedMaxDarkness = min(tolerance, 24 + extra * (tolerance - 24))
+        let maxStep: Float = 7.5 + extra * 10.5
         for i in 0..<n where candidate[i] {
             let x = i % w, y = i / w
             let touches = (x > 0 && !fg[i - 1]) || (x < w - 1 && !fg[i + 1]) || (y > 0 && !fg[i - w]) || (y < h - 1 && !fg[i + w])
-            if touches { connected[i] = true; queue.append(i) }
+            if touches && bg.l - lab[i].l <= seedMaxDarkness { connected[i] = true; queue.append(i) }
         }
         var head = 0
         while head < queue.count {
@@ -146,7 +162,7 @@ enum Shadow {
             head += 1
             let x = i % w, y = i / w
             for j in [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]
-            where j >= 0 && candidate[j] && !connected[j] {
+            where j >= 0 && candidate[j] && !connected[j] && lab[j].distance(to: lab[i]) <= maxStep {
                 connected[j] = true
                 queue.append(j)
             }
@@ -487,6 +503,21 @@ enum Normalizer {
 }
 
 enum Faces {
+    /// How many edges of the photo (top, bottom, left, right) the quadrilateral reaches, within 1 % (at least 3 px):
+    /// a "face" that runs into two of them is the photo's frame or corner, not a face of the box (Raybox, 19-Dec-2026).
+    static func borderTouchCount(_ q: [CGPoint], width w: Int, height h: Int) -> Int {
+        guard q.count == 4 else { return 4 }
+        let ex = max(3, Double(w) * 0.01), ey = max(3, Double(h) * 0.01)
+        var top = false, bottom = false, left = false, right = false
+        for p in q {
+            if p.y <= ey { top = true }
+            if p.y >= Double(h) - ey { bottom = true }
+            if p.x <= ex { left = true }
+            if p.x >= Double(w) - ex { right = true }
+        }
+        return [top, bottom, left, right].filter { $0 }.count
+    }
+
     /// Calls `body` with each pixel whose centre lies inside the convex quadrilateral `q` (either winding) and at
     /// least `inset` pixels from each of its edges, so that a face's outline never takes a sliver of the background
     /// with it. No array of pixels: a face can be tens of millions of them.

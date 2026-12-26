@@ -17,5 +17,7 @@ let package = Package(
         .executableTarget(name: "automatte", dependencies: ["AutoMatteCore"]),
         .executableTarget(name: "AutoMatteApp", dependencies: ["AutoMatteCore"]),
         .testTarget(name: "AutoMatteCoreTests", dependencies: ["AutoMatteCore"]),
+        // The window app's own behaviour (chamber charge, dry-fire click, touch-up, rendering), through the executable target.
+        .testTarget(name: "AutoMatteAppTests", dependencies: ["AutoMatteApp"]),
     ]
 )

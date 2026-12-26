@@ -1,5 +1,5 @@
-/* AutoMatte — English (development language) */
-"AutoMatte" = "AutoMatte";
+/* AutoMatte Ray — English (development language) */
+"AutoMatte Ray" = "AutoMatte Ray";
 "Page colour" = "Page colour";
 "Show the result on the page colour instead of the checkerboard" = "Show the result on the page colour instead of the checkerboard";
 "Drop images here" = "Drop images here";
@@ -51,10 +51,10 @@
 "Ray Gun" = "Ray Gun";
 "Bring Back" = "Bring Back";
 "Ray Gun in the Finder" = "Ray Gun in the Finder";
-"Show AutoMatte" = "Show AutoMatte";
-"Quit AutoMatte" = "Quit AutoMatte";
+"Show AutoMatte Ray" = "Show AutoMatte Ray";
+"Quit AutoMatte Ray" = "Quit AutoMatte Ray";
 "The ray gun needs Accessibility" = "The ray gun needs Accessibility";
-"To know which picture is under the gun, AutoMatte needs the Accessibility permission. Turn AutoMatte on in System Settings › Privacy & Security › Accessibility, then press ⌥⌘Z again." = "To know which picture is under the gun, AutoMatte needs the Accessibility permission. Turn AutoMatte on in System Settings › Privacy & Security › Accessibility, then press ⌥⌘Z again.";
+"To know which picture is under the gun, AutoMatte Ray needs the Accessibility permission. Turn AutoMatte Ray on in System Settings › Privacy & Security › Accessibility, then press ⌥⌘Z again." = "To know which picture is under the gun, AutoMatte Ray needs the Accessibility permission. Turn AutoMatte Ray on in System Settings › Privacy & Security › Accessibility, then press ⌥⌘Z again.";
 "Open System Settings" = "Open System Settings";
 "Cancel" = "Cancel";
 "Nothing under the gun (Accessibility did not answer)." = "Nothing under the gun (Accessibility did not answer).";
@@ -90,7 +90,7 @@
 "READY" = "READY";
 "CHECK" = "CHECK";
 "Cutting: %@" = "Cutting: %@";
-"AUTOMATTE · PNG CUT-OUT" = "AUTOMATTE · PNG CUT-OUT";
+"AUTOMATTE RAY · PNG CUT-OUT" = "AUTOMATTE RAY · PNG CUT-OUT";
 "Click a picture on the Desktop or in Finder · Esc to put it down" = "Click a picture on the Desktop or in Finder · Esc to put it down";
 
 "Saves beside the original (⌥-click Save for Save As…)." = "Saves beside the original (⌥-click Save for Save As…).";
@@ -137,3 +137,39 @@
 "Undo %@" = "Undo %@";
 "Redo" = "Redo";
 "Redo %@" = "Redo %@";
+
+/* Raybox parity, 24-Dec-2026: DESCARREGADA, the engine switch and the touch-up brushes. */
+"AUTOMATTE RAY" = "AUTOMATTE RAY";
+"EMPTY" = "EMPTY";
+"Empty: adjust a setting or load another image to fire again (⌘↩)" = "Empty: adjust a setting or load another image to fire again (⌘↩)";
+"STUDIO" = "STUDIO";
+"AI SUBJECT" = "AI SUBJECT";
+"Studio: colour cut, cast-shadow removal and the subject mask" = "Studio: colour cut, cast-shadow removal and the subject mask";
+"AI subject: Apple's subject mask alone" = "AI subject: Apple's subject mask alone";
+"Touch up: pick Magic (click), the Erase brush or the Restore brush under the result. ⌘Z undoes." = "Touch up: pick Magic (click), the Erase brush or the Restore brush under the result. ⌘Z undoes.";
+"MAGIC" = "MAGIC";
+"ERASE" = "ERASE";
+"RESTORE" = "RESTORE";
+"Erase brush: drag over what should go. ⌘Z undoes." = "Erase brush: drag over what should go. ⌘Z undoes.";
+"Restore brush: drag to paint the original back. ⌘Z undoes." = "Restore brush: drag to paint the original back. ⌘Z undoes.";
+"BRUSH_S" = "S";
+"BRUSH_M" = "M";
+"BRUSH_L" = "L";
+"Brush size (S · M · L)" = "Brush size (S · M · L)";
+"CLICK TO ERASE REGION" = "CLICK TO ERASE REGION";
+"DRAG TO ERASE" = "DRAG TO ERASE";
+"DRAG TO RESTORE ORIGINAL" = "DRAG TO RESTORE ORIGINAL";
+"No pixels changed at that spot" = "No pixels changed at that spot";
+"Erase Stroke" = "Erase Stroke";
+"Restore Stroke" = "Restore Stroke";
+
+/* Round 2 of the parity audit, 24-Dec-2026: engine errors, the restore brush on the square canvas, number labels. */
+"No object found to cut out" = "No object found to cut out";
+"Visual analysis error: %@" = "Visual analysis error: %@";
+"Cannot read image: %@" = "Cannot read image: %@";
+"Cannot draw image" = "Cannot draw image";
+"Cannot write %@ to %@" = "Cannot write %@ to %@";
+"Restore brush: not on the square canvas, which has no photo behind the cut-out." = "Restore brush: not on the square canvas, which has no photo behind the cut-out.";
+"%lld" = "%lld";
+"%lld %%" = "%lld %%";
+"%lld px" = "%lld px";

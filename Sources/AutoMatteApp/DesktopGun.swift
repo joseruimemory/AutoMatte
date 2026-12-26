@@ -54,7 +54,7 @@ final class DesktopGun: ObservableObject {
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = NSLocalizedString("The ray gun needs Accessibility", comment: "")
-            alert.informativeText = NSLocalizedString("To know which picture is under the gun, AutoMatte needs the Accessibility permission. Turn AutoMatte on in System Settings › Privacy & Security › Accessibility, then press ⌥⌘Z again.", comment: "")
+            alert.informativeText = NSLocalizedString("To know which picture is under the gun, AutoMatte Ray needs the Accessibility permission. Turn AutoMatte Ray on in System Settings › Privacy & Security › Accessibility, then press ⌥⌘Z again.", comment: "")
             alert.addButton(withTitle: NSLocalizedString("Open System Settings", comment: ""))
             alert.addButton(withTitle: NSLocalizedString("Cancel", comment: ""))
             if alert.runModal() == .alertFirstButtonReturn,
@@ -561,7 +561,7 @@ final class AimView: NSView {
             .font: NSFont.systemFont(ofSize: 11.5, weight: .regular),
             .foregroundColor: muted
         ]
-        let titleStr = NSLocalizedString("AUTOMATTE · PNG CUT-OUT", comment: "") as NSString
+        let titleStr = NSLocalizedString("AUTOMATTE RAY · PNG CUT-OUT", comment: "") as NSString
         let hintStr = NSLocalizedString("Click a picture on the Desktop or in Finder · Esc to put it down", comment: "") as NSString
         let titleW = titleStr.size(withAttributes: titleAttrs).width
         let hintW = hintStr.size(withAttributes: hintAttrs).width

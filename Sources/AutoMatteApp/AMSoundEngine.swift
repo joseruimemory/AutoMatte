@@ -6,9 +6,8 @@ import Foundation
 final class AMRaySoundEngine {
     static let shared = AMRaySoundEngine()
 
-    var isMuted: Bool = UserDefaults.standard.bool(forKey: "am.muted") {
-        didSet { UserDefaults.standard.set(isMuted, forKey: "am.muted") }
-    }
+    /// Set by the store, which remembers it in its defaults (`am.muted`): the engine itself persists nothing.
+    var isMuted = false
 
     private let engine = AVAudioEngine()
     private var players: [AVAudioPlayerNode] = []
@@ -69,6 +68,28 @@ final class AMRaySoundEngine {
     func playClick(pitch: Double = 1.0) { playCached(String(format: "click-%.2f", pitch)) { Self.makeClickBuffer(pitch: pitch, format: self.format) } }
     func playZap(pitch: Double = 1.0) { playCached(String(format: "zap-%.2f", pitch)) { Self.makeZapBuffer(pitch: pitch, format: self.format) } }
     func playMiss() { playCached("miss") { Self.makeMissBuffer(format: self.format) } }
+    /// DESCARREGADA (EMPTY 0/1): the trigger pulled on a spent single-shot chamber dry-fires instead of cutting.
+    func playEmptyClick() { playCached("empty") { Self.makeDryFireClick(format: self.format) } }
+
+    /// 32 ms hollow dry-fire click: a noise transient, a 1420 Hz pin and a 240 Hz body. Ported verbatim from Raybox
+    /// (`RayboxAudioHaptics.makeDryFireClick`), so the empty chamber sounds the same on both platforms.
+    nonisolated static func makeDryFireClick(format: AVAudioFormat) -> AVAudioPCMBuffer {
+        let sr = format.sampleRate
+        let frames = Int(sr * 0.032)
+        let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames))!
+        buf.frameLength = AVAudioFrameCount(frames)
+        guard let ch = buf.floatChannelData?[0] else { return buf }
+        var seed: UInt32 = 0x2F6E_2B11
+        for i in 0..<frames {
+            let t = Double(i) / sr
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            let noise = Float(Double(seed >> 8) / 8_388_608.0 - 1.0) * Float(exp(-t * 520.0)) * 0.24
+            let pin = Float(sin(2.0 * .pi * 1420.0 * t)) * Float(exp(-t * 210.0)) * 0.20
+            let body = Float(sin(2.0 * .pi * 240.0 * t)) * Float(exp(-t * 140.0)) * 0.16
+            ch[i] = max(-0.7, min(0.7, noise + pin + body))
+        }
+        return buf
+    }
 
     nonisolated static func makeArmBuffer(format: AVAudioFormat) -> AVAudioPCMBuffer {
         let sr = format.sampleRate, duration = 0.28, count = AVAudioFrameCount(sr * duration)

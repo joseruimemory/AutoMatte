@@ -8,7 +8,7 @@ struct SettingsView: View {
     @AppStorage(Keys.layout) private var layout = MatteOptions.Layout.trimmed.rawValue
     @AppStorage(Keys.margin) private var margin = 0.04
     @AppStorage(Keys.bgTolerance) private var bgTolerance = 8.0
-    @AppStorage(Keys.shadowTolerance) private var shadowTolerance = 60.0
+    @AppStorage(Keys.shadowTolerance) private var shadowTolerance = 45.0
     @AppStorage(Keys.centroid) private var centroid = false
     @AppStorage(Keys.formats) private var formats = "png"
     @AppStorage(Keys.flatten) private var flatten = "FFFFFF"
@@ -85,7 +85,7 @@ struct SettingsView: View {
             }
             Section {
                 Button("Restore defaults") {
-                    AppSettings.reset()
+                    AppSettings.reset(in: Store.shared.defaults)
                     Store.shared.reencodeSelectedFormats()
                     Store.shared.markNeedsZap()
                 }

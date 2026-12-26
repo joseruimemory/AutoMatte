@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import AutoMatteCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -14,23 +15,26 @@ struct AutoMatteApp: App {
     }
 
     var body: some Scene {
-        Window("AutoMatte", id: "main") {
+        Window("AutoMatte Ray", id: "main") {
             MainView()
                 .environmentObject(store)
+                .defaultAppStorage(store.defaults)
                 .onAppear {
                     delegate.styleMainWindow()
                     if spaceMonitor == nil {
                         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak store] event in
-                            guard let store,
-                                  event.keyCode == 49,
-                                  event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
-                                  !DesktopGun.shared.aiming,
-                                  !(NSApp.keyWindow?.firstResponder is NSTextView),
-                                  store.selected?.isDone == true else {
-                                return event
+                            guard let store else { return event }
+                            switch Store.spaceKeyAction(
+                                isPlainSpace: Int(event.keyCode) == kVK_Space
+                                    && event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+                                inMainWindow: NSApp.keyWindow.map { AppDelegate.isChamber($0) } == true && !DesktopGun.shared.aiming,
+                                textHasFocus: NSApp.keyWindow?.firstResponder is NSTextView,
+                                hasResult: store.selected?.isDone == true
+                            ) {
+                            case .toggle: store.togglePeekOriginal(); return nil
+                            case .swallow: return nil
+                            case .passThrough: return event
                             }
-                            store.togglePeekOriginal()
-                            return nil
                         }
                     }
                 }
@@ -71,7 +75,7 @@ struct AutoMatteApp: App {
                               let win = NSApp.keyWindow,
                               win.attachedSheet == nil,
                               !(win is NSPanel),
-                              (win.identifier?.rawValue.contains("main") == true || win.title == "AutoMatte"),
+                              (win.identifier?.rawValue.contains("main") == true || win.title == "AutoMatte Ray"),
                               store.canUndoSelected {
                         store.undoSelected()
                     }
@@ -85,7 +89,7 @@ struct AutoMatteApp: App {
                               let win = NSApp.keyWindow,
                               win.attachedSheet == nil,
                               !(win is NSPanel),
-                              (win.identifier?.rawValue.contains("main") == true || win.title == "AutoMatte"),
+                              (win.identifier?.rawValue.contains("main") == true || win.title == "AutoMatte Ray"),
                               store.canRedoSelected {
                         store.redoSelected()
                     }
@@ -131,7 +135,7 @@ struct AutoMatteApp: App {
             }
 
             #if DEBUG
-            CommandMenu("Dev") {
+            CommandMenu(Text(verbatim: "Dev")) {
                 Button(LocalizedStringKey(AMGridDebug.shared.isVisible ? "Hide Grid (DIN A6 · C1–C4)" : "Show Grid (DIN A6 · C1–C4)")) {
                     AMGridDebug.shared.isVisible.toggle()
                 }
@@ -141,9 +145,10 @@ struct AutoMatteApp: App {
         }
         Settings {
             SettingsView()
+                .defaultAppStorage(Store.shared.defaults)
         }
         // The ray gun for the Finder lives here, so that it is at hand with the window closed.
-        MenuBarExtra("AutoMatte", systemImage: "scope") {
+        MenuBarExtra("AutoMatte Ray", systemImage: "scope") {
             GunMenu()
         }
     }
@@ -164,11 +169,11 @@ struct GunMenu: View {
         }
         .keyboardShortcut("z", modifiers: [.command, .option])
         Divider()
-        Button("Show AutoMatte") {
+        Button("Show AutoMatte Ray") {
             NSApp.activate(ignoringOtherApps: true)
             openWindow(id: "main")
         }
-        Button("Quit AutoMatte") { NSApp.terminate(nil) }
+        Button("Quit AutoMatte Ray") { NSApp.terminate(nil) }
     }
 }
 
@@ -182,29 +187,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The main window, the chamber: not the Settings window, a panel or the Finder gun's aim window.
+    @MainActor
+    static func isChamber(_ win: NSWindow) -> Bool {
+        !(win is NSPanel) && !(win is AimWindow) && win.canBecomeMain
+            && (win.identifier?.rawValue.contains("main") == true || win.title == "AutoMatte Ray")
+    }
+
     @MainActor
     func styleMainWindow() {
         DispatchQueue.main.async {
-            for win in NSApp.windows where !(win is NSPanel) && !(win is AimWindow) && win.canBecomeMain {
-                let isMain = win.identifier?.rawValue.contains("main") == true || win.title == "AutoMatte"
-                guard isMain else { continue }
-                win.titlebarAppearsTransparent = true
-                win.titleVisibility = .hidden
-                win.styleMask.remove(.fullSizeContentView)
-                win.backgroundColor = AMTheme.nsChassis
-                win.isMovableByWindowBackground = true
+            for win in NSApp.windows where Self.isChamber(win) {
+                Self.styleChamber(win)
             }
         }
+    }
+
+    /// The chamber's look: the title hidden, the chassis colour, the content below the title bar, and the window dragged by
+    /// its background. (The transparent bar asked for here SwiftUI turns back off a moment later, on the scene's window, as
+    /// it always has.) By now SwiftUI has put the window at its saved frame, with the full-size content style. Taking that
+    /// style away keeps the content rectangle, so AppKit grows the window by the title bar (512 → 544 pt), and the
+    /// `.contentSize` scene then trims it from the bottom: the window rose 32 pt on every launch, until it reached the menu
+    /// bar (RGA3-02). The frame goes back to what it was, so the window opens where it was left, at the same size and with
+    /// the content where it always was.
+    @MainActor
+    static func styleChamber(_ win: NSWindow) {
+        let frame = win.frame
+        win.titlebarAppearsTransparent = true
+        win.titleVisibility = .hidden
+        win.styleMask.remove(.fullSizeContentView)
+        win.setFrame(frame, display: true)
+        win.backgroundColor = AMTheme.nsChassis
+        win.isMovableByWindowBackground = true
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         Task { @MainActor in Store.shared.add(urls) }
     }
 
-    // The ray gun stays in the menu bar with the window closed; «Quit AutoMatte» there, or ⌘Q, ends the app.
+    // The ray gun stays in the menu bar with the window closed; «Quit AutoMatte Ray» there, or ⌘Q, ends the app.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
-        try? FileManager.default.removeItem(at: Store.workRoot)
+        MainActor.assumeIsolated { try? FileManager.default.removeItem(at: Store.shared.root) }
     }
 }

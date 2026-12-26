@@ -29,21 +29,29 @@ public struct VisionMaskProvider: ForegroundMaskProvider {
         return Self.read(buffer, width: image.width, height: image.height)
     }
 
-    /// Rectangle detection: a box set's faces are quadrilaterals with clean edges, found with full confidence even
+    /// Rectangle detection: a box set's faces are quadrilaterals with clean edges, found with high confidence even
     /// where the cover art runs white into the white background (199200: clouds at the front's edge).
     public func faces(for image: CGImage) throws -> [[CGPoint]] {
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        let request = VNDetectRectanglesRequest()
-        request.maximumObservations = 8
-        request.minimumSize = 0.1
-        request.minimumAspectRatio = 0.2
-        request.quadratureTolerance = 30
-        request.minimumConfidence = 0.9
+        let request = Self.rectanglesRequest()
         try handler.perform([request])
         let w = CGFloat(image.width), h = CGFloat(image.height)
         // Vision counts y from the bottom.
         func px(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * w, y: (1 - p.y) * h) }
         return (request.results ?? []).map { [px($0.topLeft), px($0.topRight), px($0.bottomRight), px($0.bottomLeft)] }
+    }
+
+    /// The rectangle request behind `faces(for:)`, tuned as in Raybox since 19-Dec-2026 (thinner spines, more
+    /// perspective, a little less confidence: 0.18, 40°, 0.75, where it was 0.2, 30°, 0.9). The face rules in
+    /// `Matte` decide what a found rectangle may restore.
+    static func rectanglesRequest() -> VNDetectRectanglesRequest {
+        let request = VNDetectRectanglesRequest()
+        request.maximumObservations = 8
+        request.minimumSize = 0.1
+        request.minimumAspectRatio = 0.18
+        request.quadratureTolerance = 40
+        request.minimumConfidence = 0.75
+        return request
     }
 
     static func read(_ pb: CVPixelBuffer, width: Int, height: Int) -> [Float]? {

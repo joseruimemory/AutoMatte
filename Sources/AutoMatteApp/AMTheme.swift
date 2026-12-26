@@ -110,13 +110,13 @@ struct AMDebugGridOverlay: View {
                             .frame(width: 0.5, height: geo.size.height)
                             .offset(x: x + col)
 
-                        Text("C\(i + 1)·\(pos)")
+                        Text(verbatim: "C\(i + 1)·\(pos)")
                             .font(.system(size: 8, weight: .semibold, design: .monospaced))
                             .foregroundColor(Color.red.opacity(0.65))
                             .offset(x: x + 2, y: 2)
                     }
 
-                    Text("DIN A6 · 340×480 · 4 cols (60/20)")
+                    Text(verbatim: "DIN A6 · 340×480 · 4 cols (60/20)")
                         .font(.system(size: 8, weight: .semibold, design: .monospaced))
                         .foregroundColor(Color.red.opacity(0.75))
                         .padding(.horizontal, 4)
@@ -214,26 +214,31 @@ struct AMKeycapButtonStyle: ButtonStyle {
 }
 
 struct AMZapTriggerButtonStyle: ButtonStyle {
+    /// DESCARREGADA: the chamber is spent; the trigger still answers (dry fire) but no longer looks live.
+    var isSpent: Bool = false
+
     func makeBody(configuration: Configuration) -> some View {
-        BodyView(configuration: configuration)
+        BodyView(configuration: configuration, isSpent: isSpent)
     }
 
     private struct BodyView: View {
         let configuration: Configuration
+        let isSpent: Bool
         @Environment(\.isEnabled) private var isEnabled
         @State private var isHovered = false
 
         var body: some View {
+            let isLive = isEnabled && !isSpent
             configuration.label
                 .font(.system(size: 12, weight: .bold, design: .monospaced))
                 .tracking(1.0)
-                .foregroundColor(isEnabled ? Color(red: 0.965, green: 0.965, blue: 0.957) : AMTheme.inkMuted)
+                .foregroundColor(isLive ? Color(red: 0.965, green: 0.965, blue: 0.957) : AMTheme.inkMuted)
                 .padding(.horizontal, 14)
                 .frame(height: 36)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(
-                            !isEnabled
+                            !isLive
                                 ? AMTheme.recess
                                 : (configuration.isPressed ? AMTheme.rayVermilionPressed : AMTheme.rayVermilion)
                         )
@@ -241,11 +246,11 @@ struct AMZapTriggerButtonStyle: ButtonStyle {
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .strokeBorder(
-                            isEnabled ? Color.black.opacity(0.24) : AMTheme.hairlineStrong,
+                            isLive ? Color.black.opacity(0.24) : AMTheme.hairlineStrong,
                             lineWidth: 1
                         )
                 )
-                .scaleEffect(configuration.isPressed ? 0.97 : (isHovered && isEnabled ? 1.015 : 1.0))
+                .scaleEffect(configuration.isPressed ? 0.97 : (isHovered && isLive ? 1.015 : 1.0))
                 .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
                 .animation(.easeOut(duration: 0.12), value: isHovered)
                 .onHover { isHovered = $0 }

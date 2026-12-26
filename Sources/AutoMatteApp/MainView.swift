@@ -7,10 +7,10 @@ struct MainView: View {
     @EnvironmentObject var store: Store
     @ObservedObject private var gun = DesktopGun.shared
     @State private var targeted = false
-    @State private var isMuted = AMRaySoundEngine.shared.isMuted
     @State private var showTuning = false
     @AppStorage(Keys.bgTolerance) private var bgTolerance = 8.0
-    @AppStorage(Keys.shadowTolerance) private var shadowTolerance = 60.0
+    @AppStorage(Keys.shadowTolerance) private var shadowTolerance = 45.0
+    @AppStorage(Keys.visionOnly) private var visionOnly = false
     @AppStorage(Keys.pageColor) private var pageColor = "DAE8F0"
     @AppStorage(Keys.formats) private var rawFormats = OutputFormat.png.rawValue
     @AppStorage("previewOnPage") private var onPage = false
@@ -59,7 +59,7 @@ struct MainView: View {
                     .frame(width: 5.5, height: 5.5)
             }
 
-            Text("AUTOMATTE")
+            Text("AUTOMATTE RAY")
                 .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                 .tracking(1.0)
                 .foregroundColor(AMTheme.ink)
@@ -89,30 +89,32 @@ struct MainView: View {
                     .font(.system(size: 10, weight: .semibold))
                     .frame(width: 14)
             }
-            .buttonStyle(AMKeycapButtonStyle(isActive: showTuning || bgTolerance != 8.0 || shadowTolerance != 60.0, isCompact: true))
+            .buttonStyle(AMKeycapButtonStyle(isActive: showTuning || bgTolerance != 8.0 || shadowTolerance != 45.0 || visionOnly,
+                                             isCompact: true))
             .help("Cut-out tuning")
             .popover(isPresented: $showTuning, arrowEdge: .bottom) {
                 CutTunePopover(
                     bgTolerance: $bgTolerance,
                     shadowTolerance: $shadowTolerance,
+                    visionOnly: $visionOnly,
                     canRecut: store.canZap,
                     isBusy: store.selected?.isWorking == true || store.selected?.busy == true,
+                    isSpent: store.isChamberSpent,
                     onChange: { store.markNeedsZap() },
-                    onRecut: { store.reprocessSelected() }
+                    onRecut: { store.pullTrigger() }
                 )
             }
 
             Button {
-                isMuted.toggle()
-                AMRaySoundEngine.shared.isMuted = isMuted
-                if !isMuted { AMRaySoundEngine.shared.playClick() }
+                store.isMuted.toggle()
+                if !store.isMuted { AMRaySoundEngine.shared.playClick() }
             } label: {
-                Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                Image(systemName: store.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .font(.system(size: 10))
                     .frame(width: 14)
             }
             .buttonStyle(AMKeycapButtonStyle(isCompact: true))
-            .help(LocalizedStringKey(isMuted ? "Unmute ray sound" : "Mute ray sound"))
+            .help(LocalizedStringKey(store.isMuted ? "Unmute ray sound" : "Mute ray sound"))
         }
         .padding(.horizontal, AMTheme.margin)
         .frame(height: 40)
@@ -224,17 +226,18 @@ struct MainView: View {
                 .help("Show the result on the page colour instead of the checkerboard")
 
                 Button {
-                    store.rayGun.toggle()
+                    store.toggleTouchUp()
                     AMRaySoundEngine.shared.playClick()
                 } label: {
+                    let on = store.touchTool != .off
                     HStack(spacing: 6) {
                         Circle()
-                            .fill(store.rayGun ? AMTheme.rayVermilion : AMTheme.hairlineStrong)
+                            .fill(on ? AMTheme.rayVermilion : AMTheme.hairlineStrong)
                             .frame(width: 5.5, height: 5.5)
                         Text("TOUCH UP")
                             .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                             .tracking(0.5)
-                            .foregroundColor(store.rayGun ? AMTheme.ink : AMTheme.inkSoft)
+                            .foregroundColor(on ? AMTheme.ink : AMTheme.inkSoft)
                             .lineLimit(1)
                         Spacer(minLength: 0)
                     }
@@ -242,17 +245,17 @@ struct MainView: View {
                     .frame(width: AMTheme.twoColWidth, height: 32)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(store.rayGun ? AMTheme.card : AMTheme.recess.opacity(0.7))
+                            .fill(on ? AMTheme.card : AMTheme.recess.opacity(0.7))
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(store.rayGun ? AMTheme.ink : AMTheme.hairlineStrong, lineWidth: store.rayGun ? 1.15 : 0.75)
+                            .strokeBorder(on ? AMTheme.ink : AMTheme.hairlineStrong, lineWidth: on ? 1.15 : 0.75)
                     )
                 }
                 .buttonStyle(.plain)
                 .disabled(!(store.selected?.isDone ?? false))
                 .opacity((store.selected?.isDone ?? false) ? 1.0 : 0.45)
-                .help("Ray gun: click a piece of background that stayed to take it away; Option-click brings back what went by mistake. ⌘Z undoes.")
+                .help("Touch up: pick Magic (click), the Erase brush or the Restore brush under the result. ⌘Z undoes.")
             }
 
             Spacer().frame(height: 16)
@@ -339,21 +342,31 @@ struct MainView: View {
                 .buttonStyle(AMZapTriggerButtonStyle())
                 .frame(width: AMTheme.twoColWidth)
             } else {
+                let isSpent = store.isChamberSpent
                 Button {
-                    store.reprocessSelected()
+                    store.pullTrigger()
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: isWorking ? "sparkles" : "bolt.fill")
-                            .font(.system(size: 11, weight: .bold))
-                        Text(LocalizedStringKey(isWorking ? "CUTTING_BTN" : ((isDone && !store.needsZap) ? "RECUT_BTN" : "ZAP!")))
+                        if isSpent {
+                            // DESCARREGADA (EMPTY 0/1), as on Raybox's trigger.
+                            Text(verbatim: "0/1").font(.system(size: 10, weight: .black, design: .monospaced))
+                            Text("EMPTY").font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        } else {
+                            Image(systemName: isWorking ? "sparkles" : "bolt.fill")
+                                .font(.system(size: 11, weight: .bold))
+                            Text(LocalizedStringKey(isWorking ? "CUTTING_BTN" : ((isDone && !store.needsZap) ? "RECUT_BTN" : "ZAP!")))
+                        }
                     }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(AMZapTriggerButtonStyle())
+                .buttonStyle(AMZapTriggerButtonStyle(isSpent: isSpent))
                 .frame(width: AMTheme.twoColWidth)
                 .disabled(!store.canZap)
                 .keyboardShortcut(.return, modifiers: .command)
-                .help("Cut out background (⌘↩)")
+                .help(LocalizedStringKey(isSpent ? "Empty: adjust a setting or load another image to fire again (⌘↩)"
+                                                 : "Cut out background (⌘↩)"))
             }
         }
         .padding(.horizontal, AMTheme.margin)
@@ -384,12 +397,33 @@ struct MainView: View {
 private struct CutTunePopover: View {
     @Binding var bgTolerance: Double
     @Binding var shadowTolerance: Double
+    @Binding var visionOnly: Bool
     let canRecut: Bool
     let isBusy: Bool
+    let isSpent: Bool
     let onChange: () -> Void
     let onRecut: () -> Void
 
-    private var isModified: Bool { bgTolerance != 8.0 || shadowTolerance != 60.0 }
+    private var isModified: Bool { bgTolerance != 8.0 || shadowTolerance != 45.0 || visionOnly }
+
+    /// The engine, as Raybox's keycaps: STUDIO (the colour cut, the shadow rule and the subject mask) or AI SUBJECT
+    /// (the subject mask alone).
+    private func engineKey(_ title: LocalizedStringKey, vision: Bool, help: LocalizedStringKey) -> some View {
+        Button {
+            guard visionOnly != vision else { return }
+            visionOnly = vision
+            AMRaySoundEngine.shared.playClick()
+            onChange()
+        } label: {
+            Text(title)
+                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .tracking(0.5)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(AMKeycapButtonStyle(isActive: visionOnly == vision, isCompact: true))
+        .help(help)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -402,7 +436,8 @@ private struct CutTunePopover: View {
                 if isModified {
                     Button("Restore") {
                         bgTolerance = 8.0
-                        shadowTolerance = 60.0
+                        shadowTolerance = 45.0
+                        visionOnly = false
                         AMRaySoundEngine.shared.playClick()
                         onChange()
                     }
@@ -410,6 +445,11 @@ private struct CutTunePopover: View {
                     .buttonStyle(.plain)
                     .foregroundColor(AMTheme.rayVermilion)
                 }
+            }
+
+            HStack(spacing: 8) {
+                engineKey("STUDIO", vision: false, help: "Studio: colour cut, cast-shadow removal and the subject mask")
+                engineKey("AI SUBJECT", vision: true, help: "AI subject: Apple's subject mask alone")
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -425,6 +465,7 @@ private struct CutTunePopover: View {
                 Slider(value: $bgTolerance, in: 2...30, step: 1)
                     .onChange(of: bgTolerance) { _, _ in onChange() }
             }
+            .disabled(visionOnly)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
@@ -439,6 +480,7 @@ private struct CutTunePopover: View {
                 Slider(value: $shadowTolerance, in: 0...80, step: 1)
                     .onChange(of: shadowTolerance) { _, _ in onChange() }
             }
+            .disabled(visionOnly)
 
             Text("Touch up: click removes background · ⌥-click restores · ⌘Z undoes")
                 .font(.system(size: 10))
@@ -450,14 +492,23 @@ private struct CutTunePopover: View {
                     onRecut()
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: isBusy ? "sparkles" : "bolt.fill")
-                            .font(.system(size: 10, weight: .bold))
-                        Text(LocalizedStringKey(isBusy ? "CUTTING_BTN" : "RECUT_BTN"))
+                        if isSpent {
+                            Text(verbatim: "0/1").font(.system(size: 10, weight: .black, design: .monospaced))
+                            Text("EMPTY").font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        } else {
+                            Image(systemName: isBusy ? "sparkles" : "bolt.fill")
+                                .font(.system(size: 10, weight: .bold))
+                            Text(LocalizedStringKey(isBusy ? "CUTTING_BTN" : "RECUT_BTN"))
+                        }
                     }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(AMZapTriggerButtonStyle())
+                .buttonStyle(AMZapTriggerButtonStyle(isSpent: isSpent))
                 .disabled(isBusy)
+                .help(LocalizedStringKey(isSpent ? "Empty: adjust a setting or load another image to fire again (⌘↩)"
+                                                 : "Cut out background (⌘↩)"))
             }
         }
         .padding(14)
@@ -599,11 +650,15 @@ struct ItemView: View {
 
             // Bottom 40 pt chamber action strip — altura fixa, zero saltos de layout
             HStack(spacing: 5) {
-                Text(item.savedFiles.first?.lastPathComponent ?? item.files.first?.lastPathComponent ?? item.source.lastPathComponent)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(AMTheme.inkSoft)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                if store.touchTool != .off && item.isDone {
+                    touchTools
+                } else {
+                    Text(item.savedFiles.first?.lastPathComponent ?? item.files.first?.lastPathComponent ?? item.source.lastPathComponent)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(AMTheme.inkSoft)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
 
                 Spacer(minLength: 4)
 
@@ -683,6 +738,48 @@ struct ItemView: View {
         }
     }
 
+    /// The touch-up tools, in the strip under the result while TOUCH UP is on (Raybox's touch-up bar, in the strip's
+    /// own keycaps): Magic (the click gun), the Erase brush, the Restore brush (only with the photo behind the cut, so
+    /// not on the square canvas), and the brush size, S, M, L.
+    private var touchTools: some View {
+        HStack(spacing: 4) {
+            toolKey(.magic, symbol: "wand.and.stars", name: "MAGIC",
+                    help: "Ray gun: click a piece of background that stayed to take it away; Option-click brings back what went by mistake. ⌘Z undoes.")
+            toolKey(.erase, symbol: "eraser.fill", name: "ERASE", help: "Erase brush: drag over what should go. ⌘Z undoes.")
+            // The square canvas has no photo behind the cut-out: nothing to paint back, and the tooltip says why.
+            toolKey(.restore, symbol: "paintbrush.pointed.fill", name: "RESTORE",
+                    help: item.backdrop == nil
+                        ? LocalizedStringKey("Restore brush: not on the square canvas, which has no photo behind the cut-out.")
+                        : LocalizedStringKey("Restore brush: drag to paint the original back. ⌘Z undoes."))
+                .disabled(item.backdrop == nil)
+            if store.touchTool.isBrush {
+                Button {
+                    let all = RayGun.BrushSize.allCases
+                    store.brushSize = all[(store.brushSize.rawValue + 1) % all.count]
+                    AMRaySoundEngine.shared.playClick()
+                } label: {
+                    Text(LocalizedStringKey(["BRUSH_S", "BRUSH_M", "BRUSH_L"][store.brushSize.rawValue]))
+                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .frame(width: 9)
+                }
+                .buttonStyle(AMKeycapButtonStyle(isCompact: true))
+                .help("Brush size (S · M · L)")
+            }
+        }
+    }
+
+    private func toolKey(_ tool: TouchTool, symbol: String, name: LocalizedStringKey, help: LocalizedStringKey) -> some View {
+        Button {
+            store.selectTouchTool(tool)
+            AMRaySoundEngine.shared.playClick()
+        } label: {
+            Image(systemName: symbol)
+        }
+        .buttonStyle(AMKeycapButtonStyle(isActive: store.touchTool == tool, isCompact: true))
+        .accessibilityLabel(Text(name))
+        .help(help)
+    }
+
     private var stageBadge: (dot: Color?, text: String)? {
         if item.failureMessage != nil {
             return (AMTheme.rayVermilion, NSLocalizedString("ERROR_BADGE", comment: ""))
@@ -696,6 +793,13 @@ struct ItemView: View {
             }
             if store.needsZap {
                 return (AMTheme.rayAmber, NSLocalizedString("CHANGED · ZAP", comment: ""))
+            }
+            // What the tool in hand does, as Raybox's touch-up hint.
+            switch store.touchTool {
+            case .magic: return (AMTheme.rayVermilion, NSLocalizedString("CLICK TO ERASE REGION", comment: ""))
+            case .erase: return (AMTheme.rayVermilion, NSLocalizedString("DRAG TO ERASE", comment: ""))
+            case .restore: return (AMTheme.plasmaMint, NSLocalizedString("DRAG TO RESTORE ORIGINAL", comment: ""))
+            case .off: break
             }
             let w = Int(res.size.width), h = Int(res.size.height)
             let dot: Color? = item.flags.isEmpty ? nil : AMTheme.rayAmber
@@ -723,7 +827,10 @@ struct ItemView: View {
                     }
                     .allowsHitTesting(false)
                 }
-                if store.rayGun, item.isDone, !peekingOriginal, let result = item.result {
+                if store.touchTool.isBrush, item.isDone, !peekingOriginal, let result = item.result {
+                    BrushLayer(item: item, result: result, stage: g.size)
+                }
+                if store.touchTool == .magic, item.isDone, !peekingOriginal, let result = item.result {
                     Color.clear
                         .contentShape(Rectangle())
                         .onTapGesture(coordinateSpace: .local) { p in
@@ -764,9 +871,138 @@ struct ItemView: View {
     }
 
     private func provider() -> NSItemProvider {
-        let current = store.items.first { $0.id == item.id }?.files.first
-        return current.flatMap { NSItemProvider(contentsOf: $0) } ?? NSItemProvider()
+        store.outputForDrag(item.id).flatMap { NSItemProvider(contentsOf: $0) } ?? NSItemProvider()
     }
+}
+
+/// The erase and restore brushes on the result: the brush follows the pointer, the stroke shows while it is drawn,
+/// and on release it goes to the store in the cut-out's pixels. A stroke may start a little outside the image, as in
+/// Raybox. The mouse is read by an AppKit view, so the drag never moves the window (it is movable by its background).
+private struct BrushLayer: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.brushReadsTheMouse) private var readsTheMouse
+    let item: Item
+    let result: NSImage
+    let stage: CGSize
+    @State private var hover: CGPoint?
+    @State private var live: [CGPoint] = []
+    @State private var started = false
+
+    var body: some View {
+        let w = max(result.size.width, 1), h = max(result.size.height, 1)
+        let f = min(stage.width / w, stage.height / h)
+        let rect = CGRect(x: (stage.width - w * f) / 2, y: (stage.height - h * f) / 2, width: w * f, height: h * f)
+        let diameter = max(4, CGFloat(store.brushSize.radius(width: Int(w), height: Int(h))) * 2 * f)
+        let reach = rect.insetBy(dx: -diameter * 0.45, dy: -diameter * 0.45)
+        let tint = store.touchTool == .restore ? AMTheme.plasmaMint : AMTheme.rayVermilion
+        ZStack {
+            if readsTheMouse {
+                BrushCanvas(
+                    onHover: { hover = $0 },
+                    onStroke: { phase, p in
+                        switch phase {
+                        case .began, .moved:
+                            // While a stroke is being written the next one is drawn all the same: the store queues it.
+                            if !started {
+                                guard reach.contains(p) else { return }
+                                started = true
+                            }
+                            live.append(p)
+                        case .ended:
+                            let points = live
+                            live = []
+                            guard started, !points.isEmpty else { started = false; return }
+                            started = false
+                            let pixels = points.map { CGPoint(x: ($0.x - rect.minX) / f, y: ($0.y - rect.minY) / f) }
+                            store.stroke(item.id, points: pixels, restore: store.touchTool == .restore, size: store.brushSize)
+                        }
+                    }
+                )
+            }
+            if let first = live.first {
+                Path { path in
+                    path.move(to: first)
+                    for p in live.dropFirst() { path.addLine(to: p) }
+                    if live.count == 1 { path.addLine(to: first) }
+                }
+                .stroke(tint.opacity(0.5), style: StrokeStyle(lineWidth: diameter, lineCap: .round, lineJoin: .round))
+                .mask(Rectangle().frame(width: rect.width, height: rect.height).position(x: rect.midX, y: rect.midY))
+                .allowsHitTesting(false)
+            }
+            if let p = hover {
+                Circle()
+                    .stroke(tint, lineWidth: 1.5)
+                    .frame(width: diameter, height: diameter)
+                    .position(p)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+/// Off only in the offscreen snapshots: SwiftUI's ImageRenderer cannot draw AppKit views and paints a placeholder.
+private struct BrushReadsTheMouseKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    var brushReadsTheMouse: Bool {
+        get { self[BrushReadsTheMouseKey.self] }
+        set { self[BrushReadsTheMouseKey.self] = newValue }
+    }
+}
+
+/// An AppKit view for the brush: it reports the pointer and the drag in its own top-left coordinates, never lets the
+/// drag move the window, and takes the first click even when the window was not active.
+struct BrushCanvas: NSViewRepresentable {
+    enum Phase { case began, moved, ended }
+    var onHover: (CGPoint?) -> Void
+    var onStroke: (Phase, CGPoint) -> Void
+
+    func makeNSView(context: Context) -> BrushCanvasView {
+        let view = BrushCanvasView()
+        view.onHover = onHover
+        view.onStroke = onStroke
+        return view
+    }
+
+    func updateNSView(_ view: BrushCanvasView, context: Context) {
+        view.onHover = onHover
+        view.onStroke = onStroke
+    }
+}
+
+final class BrushCanvasView: NSView {
+    var onHover: ((CGPoint?) -> Void)?
+    var onStroke: ((BrushCanvas.Phase, CGPoint) -> Void)?
+    private var tracking: NSTrackingArea?
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate,
+                                                         .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
+    override func mouseEntered(with event: NSEvent) { onHover?(point(event)) }
+    override func mouseMoved(with event: NSEvent) { onHover?(point(event)) }
+    override func mouseExited(with event: NSEvent) {
+        NSCursor.arrow.set()
+        onHover?(nil)
+    }
+    override func mouseDown(with event: NSEvent) { onStroke?(.began, point(event)) }
+    override func mouseDragged(with event: NSEvent) {
+        onHover?(point(event))
+        onStroke?(.moved, point(event))
+    }
+    override func mouseUp(with event: NSEvent) { onStroke?(.ended, point(event)) }
+
+    private func point(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
 }
 
 private struct AMChamberFlash: View {

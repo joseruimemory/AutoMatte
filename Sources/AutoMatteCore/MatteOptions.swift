@@ -27,10 +27,12 @@ public struct MatteOptions: Codable, Equatable {
     public var minMargin: Double = 0.04
     /// ΔE (CIE76) below which a pixel reached from the border counts as background.
     public var backgroundTolerance: Float = 8
-    /// How much darker than the background (in L*) a neutral pixel may be and still count as cast shadow.
-    public var shadowTolerance: Float = 60
-    /// Neutral means a chroma (C*ab) below this. Saturated colours are never treated as shadow.
-    public var shadowMaxChroma: Float = 14
+    /// How much darker than the background (in L*) a neutral pixel may be and still count as cast shadow. 45, as in
+    /// Raybox since 19-Dec-2026 (was 60): a grey part of the object darker than that is never taken for a shadow.
+    public var shadowTolerance: Float = MatteOptions.defaultShadowTolerance
+    /// Neutral means a chroma (C*ab), and a colour shift from the background, below this. Saturated colours are never
+    /// treated as shadow. 10, as in Raybox since 19-Dec-2026 (was 14).
+    public var shadowMaxChroma: Float = 10
     /// A cast shadow is smooth: printed art is grainy. A neutral pixel with this much grain or more (how far L* is
     /// from the median of its neighbours, averaged over 5 × 5) is art, not shadow (195012: shadow 0–0.5, art 1.5–3.6).
     public var shadowMaxRoughness: Float = 1
@@ -39,6 +41,13 @@ public struct MatteOptions: Codable, Equatable {
     /// ΔE used when classifying the outer ring.
     public var ringTolerance: Float = 3
     public var centering: Centering = .boundingBox
+    /// Raybox's «AI subject» mode: the subject mask alone, even on a plain background (no colour flood, no shadow
+    /// rule, no faces). Without a subject the cut fails instead of falling back to the colour.
+    public var visionOnly: Bool = false
+
+    /// The default shadow tolerance: above it, the shadow's soft-contact and step guards relax step by step, so a
+    /// hard studio shadow can still be taken away on demand (Raybox, 19-Dec-2026).
+    public static let defaultShadowTolerance: Float = 45
 
     public init() {}
 
